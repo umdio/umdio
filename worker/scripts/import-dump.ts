@@ -164,6 +164,8 @@ async function main() {
   }
   db.exec('COMMIT');
   db.exec('VACUUM');
+  // Turso's --from-file upload creates an empty database unless the file is in WAL mode.
+  db.exec('PRAGMA journal_mode=WAL');
   db.close();
   console.error(`wrote ${outFile}`);
 
