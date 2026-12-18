@@ -1,4 +1,4 @@
-// Runs the sync against a throwaway SQLite file built from the Worker's migration.
+// Runs the sync against a throwaway SQLite file built from the Worker's schema.
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { openDb, stmt, type Db } from '../src/db.ts';
 import type { Course, Meeting, Section } from '../src/courses/parse.ts';
 import { planSemester } from '../src/courses/sync.ts';
 
-const MIGRATION = resolve(import.meta.dirname, '../../migrations/0001_init.sql');
+const SCHEMA = resolve(import.meta.dirname, '../../schema.sql');
 const SEM = 202701;
 
 let dir: string;
@@ -18,7 +18,7 @@ let db: Db;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'umdio-scrapers-'));
   db = openDb(`file:${join(dir, 'test.db')}`);
-  const sql = readFileSync(MIGRATION, 'utf8')
+  const sql = readFileSync(SCHEMA, 'utf8')
     .split('\n')
     .filter((l) => !l.trimStart().startsWith('--'))
     .join('\n');
@@ -119,7 +119,7 @@ const after = {
 };
 
 describe('planSemester and applyUnits', () => {
-  it('makes D1 match the scrape', async () => {
+  it('makes the database match the scrape', async () => {
     await sync(before.courses, before.sections);
     await sync(after.courses, after.sections);
 

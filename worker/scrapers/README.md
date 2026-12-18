@@ -1,21 +1,26 @@
 # Scrapers
 
-Scrape Testudo's schedule of classes and the umdio-data building list into the
-Worker's database. `.github/workflows/scrape.yml` runs the courses scrape
-nightly at 01:00 UTC, and either scraper by hand from the Actions tab.
+Scrape Testudo's schedule of classes, the umdio-data building list, the
+Shuttle-UM GTFS feed and the admissions site's majors into the Worker's
+database. `.github/workflows/scrape.yml` runs the courses scrape nightly at
+01:00 UTC, bus and majors on Mondays at 02:00 UTC, and any scraper by hand from
+the Actions tab.
 
 ```sh
 npm install
 export TURSO_DATABASE_URL=file:local.db   # or turso dev's http://127.0.0.1:8080
-sqlite3 local.db < ../migrations/0001_init.sql
+sqlite3 local.db < ../schema.sql
 npx tsx src/cli.ts courses            # current and next semesters
 npx tsx src/cli.ts courses 202701     # one semester; a year like 2026 means its four terms
 npx tsx src/cli.ts map
+npx tsx src/cli.ts bus
+npx tsx src/cli.ts majors
 npm test
 ```
 
 Against Turso, `TURSO_DATABASE_URL` is the `libsql://` URL and
-`TURSO_AUTH_TOKEN` a token for it.
+`TURSO_AUTH_TOKEN` a token with write access; the Worker's token is
+read-only.
 
 ## How the courses scrape writes
 
@@ -31,8 +36,21 @@ one.
 A quiet night writes nothing, and the first scrape of a new semester writes
 about 40,000 rows.
 
-## Bus and majors
+## Bus
 
-These had scrapers in the Ruby app, and they aren't ported yet. Umo, the bus
-feed, no longer serves UMD, and the admissions page the majors scraper read is
-gone. Their tables keep the data loaded from the Postgres dump.
+Umo, which the Ruby scrapers read, stopped carrying Shuttle-UM in 2022. The
+routes, stops and schedules now come from the shuttle's GTFS feed listed in
+Transitland (`GTFS_URL` in `src/bus.ts`). Route ids are the same as before;
+stop ids are the feed's numbers. Schedules hold the services running in the
+coming seven days, which is why the scrape runs weekly. There's no public
+source for live arrivals and bus locations, so those endpoints aren't fed by
+this.
+
+## Majors
+
+The list moved to admissions.umd.edu, whose page fetches it from a GraphQL
+endpoint with a token embedded in the page's script; the scraper reads the
+token each run. The site lists each major once, where the old page listed
+specializations as separate majors.
+
+Bus, majors and map replace a table only when its rows changed.

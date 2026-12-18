@@ -4,12 +4,12 @@ on:
   pull_request:
     paths:
       - 'worker/scrapers/**'
-      - 'worker/migrations/**'
+      - 'worker/schema.sql'
   push:
     branches: [master]
     paths:
       - 'worker/scrapers/**'
-      - 'worker/migrations/**'
+      - 'worker/schema.sql'
 
 jobs:
   test:
