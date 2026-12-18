@@ -2,18 +2,16 @@
 //   tsx src/cli.ts courses [semester or year ...]   (default: current_and_next_semesters)
 //   tsx src/cli.ts map
 //
-// Writes to local D1 (the state `wrangler dev` uses) unless --remote is given.
-// --remote reads CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN and D1_DATABASE_ID.
-// --max-rows-written N stops writing once N rows have been written today
-//   (with --remote, counting earlier runs) or in this run (locally).
+// Writes to the database at TURSO_DATABASE_URL (libsql://, http:// or
+// file:), authenticating with TURSO_AUTH_TOKEN if it's set.
 // --archive-dir DIR also saves each semester's parsed scrape as DIR/{semester}.json.gz.
 
 import { parseArgs } from 'node:util';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { applyUnits } from './apply.ts';
-import { localDb, remoteDb, rowsWrittenToday, type Db } from './db.ts';
+import { openDb, type Db } from './db.ts';
 import { planSemester, type Unit } from './courses/sync.ts';
 import { scrapeSemester } from './courses/scrape.ts';
 import { planMap } from './map.ts';
@@ -22,11 +20,6 @@ import { currentAndNextSemesters, parseSemesterArgs } from './semesters.ts';
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    remote: { type: 'boolean', default: false },
-    // D1's free plan allows 100,000 rows written a day, and when they run out
-    // every query fails until midnight UTC, the API's reads included. This
-    // leaves room for the map scraper and for the last batch to run over.
-    'max-rows-written': { type: 'string', default: '90000' },
     'archive-dir': { type: 'string' },
   },
 });
@@ -35,25 +28,6 @@ function env(name: string): string {
   const v = process.env[name];
   if (!v) throw new Error(`${name} is not set`);
   return v;
-}
-
-async function openDb(): Promise<Db> {
-  if (values.remote) return remoteDb(env('CLOUDFLARE_ACCOUNT_ID'), env('D1_DATABASE_ID'), env('CLOUDFLARE_API_TOKEN'));
-  return localDb(resolve(import.meta.dirname, '../../wrangler.toml'));
-}
-
-function maxRowsWritten(): number {
-  const v = values['max-rows-written'];
-  if (!/^\d+$/.test(v)) throw new Error(`--max-rows-written must be a whole number, got ${v}`);
-  return Number(v);
-}
-
-async function budget(): Promise<number> {
-  const max = maxRowsWritten();
-  if (!values.remote) return max;
-  const today = await rowsWrittenToday(env('CLOUDFLARE_ACCOUNT_ID'), env('D1_DATABASE_ID'), env('CLOUDFLARE_API_TOKEN'));
-  console.log(`${today} rows already written today`);
-  return Math.max(0, max - today);
 }
 
 /**
@@ -82,12 +56,9 @@ async function courses(db: Db, args: string[]) {
     console.log(`${semester}: changes`, byKind);
     units.push(...planned);
   }
-  const result = await applyUnits(db, units, await budget());
+  const result = await applyUnits(db, units);
   console.log('applied', result.applied);
-  if (Object.keys(result.skipped).length) {
-    console.log('skipped at the write budget, left for the next run', result.skipped);
-  }
-  console.log(`${db.rowsRead} rows read, ${db.rowsWritten} rows written`);
+  console.log(`${result.rowsWritten} rows written`);
   if (failed.length) throw new Error(`scrape failed for ${failed.join(', ')}`);
 }
 
@@ -110,11 +81,11 @@ async function map(db: Db) {
 }
 
 const [command, ...rest] = positionals;
-const db = await openDb();
+const db = openDb(env('TURSO_DATABASE_URL'), process.env.TURSO_AUTH_TOKEN || undefined);
 try {
   if (command === 'courses') await courses(db, rest);
   else if (command === 'map') await map(db);
   else throw new Error(`unknown command ${command ?? '(none)'}; expected courses or map`);
 } finally {
-  await db.close();
+  db.close();
 }

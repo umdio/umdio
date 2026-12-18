@@ -1,13 +1,12 @@
-// Brings D1's courses, sections, meetings and instructor links for one
+// Brings the database's courses, sections, meetings and instructor links for one
 // semester in line with a scrape of Testudo, writing only what changed.
 
 import { chunksFor, placeholders, stmt, type Db, type Stmt, type Value } from '../db.ts';
 import { jsonbText } from '../json.ts';
 import type { Course, Meeting, Section } from './parse.ts';
 
-// Units are applied in this order, so if a run stops at the write budget the
-// most useful changes are already in: seat counts before new sections, and
-// deletes last.
+// Units are applied in this order. Professors go first because new sections'
+// instructor links look them up by name.
 export const KINDS = ['professor', 'course', 'section', 'new-section', 'section-details', 'delete'] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -119,7 +118,7 @@ const sameMeetings = (a: MeetingRow[], b: Meeting[]) =>
 
 /**
  * Plans the writes for one semester. `courses` and `sections` must be a
- * complete scrape of the semester: anything in D1 that isn't in them gets
+ * complete scrape of the semester: anything in the database that isn't in them gets
  * deleted.
  */
 export async function planSemester(db: Db, semester: number, courses: Course[], sections: Section[]): Promise<Unit[]> {
@@ -213,7 +212,7 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
     instructorsBySection.set(l.section_id, set);
   }
 
-  // Professors who aren't in D1 yet
+  // Professors who aren't in the database yet
   const names = [...new Set([...scrapedSections.values()].flatMap((s) => s.instructors))];
   const knownNames = new Set(
     (await selectIn<{ name: string }>(db, (ph) => `SELECT name FROM professors WHERE name IN (${ph})`, [], names)).map(

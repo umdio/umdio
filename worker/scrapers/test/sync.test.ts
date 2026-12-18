@@ -1,15 +1,14 @@
-// Runs the sync against a throwaway local D1 built from the Worker's migration.
+// Runs the sync against a throwaway SQLite file built from the Worker's migration.
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyUnits } from '../src/apply.ts';
-import { localDb, stmt, type Db } from '../src/db.ts';
+import { openDb, stmt, type Db } from '../src/db.ts';
 import type { Course, Meeting, Section } from '../src/courses/parse.ts';
 import { planSemester } from '../src/courses/sync.ts';
 
-const CONFIG = resolve(import.meta.dirname, '../../wrangler.toml');
 const MIGRATION = resolve(import.meta.dirname, '../../migrations/0001_init.sql');
 const SEM = 202701;
 
@@ -18,7 +17,7 @@ let db: Db;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'umdio-scrapers-'));
-  db = await localDb(CONFIG, dir);
+  db = openDb(`file:${join(dir, 'test.db')}`);
   const sql = readFileSync(MIGRATION, 'utf8')
     .split('\n')
     .filter((l) => !l.trimStart().startsWith('--'))
@@ -32,8 +31,8 @@ beforeEach(async () => {
   );
 }, 30_000);
 
-afterEach(async () => {
-  await db.close();
+afterEach(() => {
+  db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -79,9 +78,8 @@ function section(courseId: string, number: string, open: string, meetings: Meeti
   };
 }
 
-async function sync(courses: Course[], sections: Section[], budget = Infinity, batchSize?: number) {
-  const units = await planSemester(db, SEM, courses, sections);
-  return applyUnits(db, units, budget, batchSize);
+async function sync(courses: Course[], sections: Section[]) {
+  return applyUnits(db, await planSemester(db, SEM, courses, sections));
 }
 
 async function state() {
@@ -147,23 +145,5 @@ describe('planSemester and applyUnits', () => {
     const result = await sync(after.courses, after.sections);
     expect(result.rowsWritten).toBe(0);
     expect(await planSemester(db, SEM, after.courses, after.sections)).toEqual([]);
-  });
-
-  it('leaves the rest for the next run when it reaches the write budget', async () => {
-    await sync(before.courses, before.sections);
-    const first = await sync(after.courses, after.sections, 1, 1);
-    expect(first.skipped).not.toEqual({});
-
-    let runs = 0;
-    while ((await planSemester(db, SEM, after.courses, after.sections)).length) {
-      await sync(after.courses, after.sections, 1, 1);
-      expect(++runs).toBeLessThan(20);
-    }
-
-    const resumed = await state();
-    await db.batch([stmt('DELETE FROM meetings'), stmt('DELETE FROM professors_sections'), stmt('DELETE FROM sections'), stmt('DELETE FROM courses')]);
-    await sync(before.courses, before.sections);
-    await sync(after.courses, after.sections);
-    expect(resumed).toEqual(await state());
   });
 });

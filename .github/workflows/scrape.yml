@@ -1,13 +1,13 @@
 name: scrape
 
-# Nightly courses scrape into D1, at the time the droplet's cron ran it, and
-# the map scraper by hand.
+# Nightly courses scrape, at the time the droplet's cron ran it, and the other
+# scrapers by hand.
 #
-# Needs the repository secrets CLOUDFLARE_API_TOKEN (D1 edit, Account
-# Analytics read, and R2 write if the archive is on) and CLOUDFLARE_ACCOUNT_ID, and the repository variable
-# D1_DATABASE_ID. The job is skipped until D1_DATABASE_ID is set. Setting the
+# Writes to the Turso database in the repository secrets TURSO_DATABASE_URL
+# and TURSO_AUTH_TOKEN; until they're set, the job does nothing. Setting the
 # variable ARCHIVE_BUCKET to an R2 bucket name also uploads each night's
-# parsed scrape there.
+# parsed scrape there, which needs the secrets CLOUDFLARE_API_TOKEN (R2 write)
+# and CLOUDFLARE_ACCOUNT_ID.
 
 on:
   schedule:
@@ -29,35 +29,45 @@ concurrency:
 
 jobs:
   scrape:
-    if: vars.D1_DATABASE_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
       run:
         working-directory: worker/scrapers
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+      SCRAPER: ${{ github.event_name == 'schedule' && 'courses' || inputs.scraper }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check the database is configured
+        id: configured
+        working-directory: .
+        run: |
+          if [ -n "$TURSO_DATABASE_URL" ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "TURSO_DATABASE_URL isn't set, skipping"; fi
+
+      - if: steps.configured.outputs.yes
+        uses: actions/checkout@v4
+      - if: steps.configured.outputs.yes
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: worker/scrapers/package-lock.json
-      - run: npm ci
+      - if: steps.configured.outputs.yes
+        run: npm ci
 
       - name: Scrape courses
-        if: github.event_name == 'schedule' || inputs.scraper == 'courses'
+        if: steps.configured.outputs.yes && env.SCRAPER == 'courses'
         env:
           SEMESTERS: ${{ inputs.semesters }}
-        run: npx tsx src/cli.ts courses $SEMESTERS --remote --archive-dir archive
+        run: npx tsx src/cli.ts courses $SEMESTERS --archive-dir archive
 
       - name: Archive the scrape to R2
-        if: vars.ARCHIVE_BUCKET != '' && (github.event_name == 'schedule' || inputs.scraper == 'courses')
+        if: steps.configured.outputs.yes && env.SCRAPER == 'courses' && vars.ARCHIVE_BUCKET != ''
         env:
           BUCKET: ${{ vars.ARCHIVE_BUCKET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           date=$(date -u +%F)
           for f in archive/*.json.gz; do
@@ -69,9 +79,9 @@ jobs:
               exit 1
             fi
             semester=$(basename "$f" .json.gz)
-            npx wrangler r2 object put "$BUCKET/courses/$semester/$date.json.gz" --file "$f" --content-type application/json --content-encoding gzip --remote
+            npx --yes wrangler@4 r2 object put "$BUCKET/courses/$semester/$date.json.gz" --file "$f" --content-type application/json --content-encoding gzip --remote
           done
 
       - name: Scrape map
-        if: inputs.scraper == 'map'
-        run: npx tsx src/cli.ts map --remote
+        if: steps.configured.outputs.yes && env.SCRAPER == 'map'
+        run: npx tsx src/cli.ts map
