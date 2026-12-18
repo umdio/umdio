@@ -19,7 +19,11 @@ services:
     depends_on:
       - postgres
     restart: on-failure
-    mem_limit: 1g
+    # The droplet has 1 GB. The local copy also answers the localOnly cases.
+    # Each /v0/courses/sections request loads every meeting into Ruby (about
+    # 580 MB), and Ruby keeps the memory after the request, so a run of those
+    # cases needs more than 1 GB.
+    mem_limit: 2g
 
   nginx:
     image: nginx:1.14

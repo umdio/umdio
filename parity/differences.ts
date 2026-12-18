@@ -13,7 +13,9 @@ export interface Difference {
   // Which requests it applies to, matched against the request path and
   // query. An entry without a path describes a fix that no case reaches.
   path?: RegExp;
-  method?: 'GET' | 'HEAD' | 'OPTIONS';
+  method?: 'GET' | 'HEAD' | 'OPTIONS' | 'POST';
+  // Only applies when the droplet's recorded status is one of these.
+  dropletStatus?: number[];
   // Headers whose values aren't compared. If the droplet sends one, the
   // Worker must send it too, and the Worker may send one the droplet doesn't.
   headers?: string[];
@@ -38,6 +40,9 @@ const JSON_HEADERS = {
   'cache-control': 'public, max-age=86400',
   'x-content-type-options': 'nosniff',
 };
+
+// The Worker's headers on a 400 or 404. See errors-not-cached.
+const ERROR_HEADERS = { ...JSON_HEADERS, 'cache-control': 'no-store' };
 
 const MALFORMED = '{"error_code":400,"message":"Malformed parameters"}';
 
@@ -135,7 +140,7 @@ export const DIFFERENCES: Difference[] = [
       'column such as a | semester on routes that compare it as an integer, a page number past bigint, and a filter ' +
       'with nothing after the | (a NoMethodError in Ruby). The Worker returns a 400.',
     path: /sort=bogus|\/sections\?.*sort=($|&)|^\/v1\/courses\/CMSC131\?semester=202308%7Ceq$|^\/v0\/courses\?dept_id=CMSC&semester=202308%7Ceq$|credits=3%7C&/,
-    response: { status: 400, headers: JSON_HEADERS, body: MALFORMED },
+    response: { status: 400, headers: ERROR_HEADERS, body: MALFORMED },
   },
   {
     id: 'v0-most-recent-500',
@@ -144,7 +149,7 @@ export const DIFFERENCES: Difference[] = [
       'integer cast in Postgres with a 500. The Worker also lets it past the semester check, then returns a 400 ' +
       'for a non-integer semester, like any other malformed parameter.',
     path: /^\/v0\/.*semester=most_recent/,
-    response: { status: 400, headers: JSON_HEADERS, body: MALFORMED },
+    response: { status: 400, headers: ERROR_HEADERS, body: MALFORMED },
   },
   {
     id: 'waitlist-whitespace',
@@ -166,14 +171,45 @@ export const DIFFERENCES: Difference[] = [
     headers: ['x-total-count', 'link', 'x-next-page'],
   },
   {
-    id: 'sinatra-404-page',
+    id: 'errors-not-cached',
     description:
-      'The droplet answers methods other than GET and HEAD with Sinatra\'s development-mode HTML 404 page. The Worker ' +
-      'returns the same JSON 404 as for an unknown path.',
+      'The droplet sends the route\'s usual Cache-Control on 400 and 404 responses, so clients and proxies kept an ' +
+      'error such as "We don\'t have data for this semester!" for a day, past the scrape that loaded the data. The ' +
+      'Worker sends Cache-Control: no-store on every 400 and 404.',
+    path: /./,
+    dropletStatus: [400, 404],
+    response: { headers: { 'cache-control': 'no-store' } },
+  },
+  {
+    id: 'cors-preflight',
+    description:
+      'The droplet answers OPTIONS with a 404, so browsers fail the CORS preflight they send before a cross-origin ' +
+      'GET with a header like Cache-Control, and those requests never worked. The Worker answers OPTIONS with a 204, ' +
+      'the CORS headers and Access-Control-Max-Age: 86400, and no body.',
     method: 'OPTIONS',
     path: /./,
     response: {
-      headers: { ...JSON_HEADERS, 'x-cascade': null, 'x-frame-options': null, 'x-xss-protection': null },
+      status: 204,
+      headers: {
+        ...JSON_HEADERS,
+        'content-type': null,
+        'access-control-max-age': '86400',
+        'x-cascade': null,
+        'x-frame-options': null,
+        'x-xss-protection': null,
+      },
+      body: '',
+    },
+  },
+  {
+    id: 'sinatra-404-page',
+    description:
+      "The droplet answers methods other than GET, HEAD and OPTIONS with Sinatra's development-mode HTML 404 page. " +
+      'The Worker returns the same JSON 404 as for an unknown path.',
+    method: 'POST',
+    path: /./,
+    response: {
+      headers: { ...ERROR_HEADERS, 'x-cascade': null, 'x-frame-options': null, 'x-xss-protection': null },
       body: '{"error_code":404,"message":"We couldn\'t find what you\'re looking for. Please see the docs for more information.","docs":"https://beta.umd.io/"}',
     },
   },
@@ -201,6 +237,11 @@ export const DIFFERENCES: Difference[] = [
   },
 ];
 
-export function differencesFor(method: string, path: string): Difference[] {
-  return DIFFERENCES.filter((d) => d.path?.test(path) && (!d.method || d.method === method));
+export function differencesFor(method: string, path: string, dropletStatus?: number): Difference[] {
+  return DIFFERENCES.filter(
+    (d) =>
+      d.path?.test(path) &&
+      (!d.method || d.method === method) &&
+      (!d.dropletStatus || dropletStatus === undefined || d.dropletStatus.includes(dropletStatus)),
+  );
 }

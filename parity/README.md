@@ -57,9 +57,9 @@ the clients do.
   drop headers with empty values.
 - JSON bodies are compared as parsed JSON. If the JSON is equal but the bytes
   differ, the case fails with a `bytes` difference.
-- Where an entry in `differences.ts` matches the case's method and path, it
-  changes what the Worker is expected to return. An entry can give the
-  Worker's status, header values and body exactly, or set a header to null so
+- Where an entry in `differences.ts` matches the case's method and path, and
+  the droplet's status if the entry lists statuses, it changes what the Worker
+  is expected to return. An entry can give the Worker's status, header values and body exactly, or set a header to null so
   that the Worker must not send it. It can list headers whose values aren't
   compared, and JSON paths where only the keys and value types are compared. A
   null matches any type there, and an empty list matches any list. It can also
