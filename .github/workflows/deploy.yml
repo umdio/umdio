@@ -1,0 +1,50 @@
+name: deploy
+
+# Typechecks the api.umd.io Worker on pull requests, and deploys it when a
+# change reaches master. Can also be run by hand.
+#
+# Deploying needs the secrets CLOUDFLARE_DEPLOY_TOKEN (Workers Scripts edit)
+# and CLOUDFLARE_ACCOUNT_ID. The Worker's own secrets are set with
+# `wrangler secret put` and stay as they are across deploys.
+
+on:
+  pull_request:
+    paths: &paths
+      - 'worker/**'
+      - 'openapi.yaml'
+      - '!worker/scrapers/**'
+      - '!worker/**.md'
+      - '.github/workflows/deploy.yml'
+  push:
+    branches: [master]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time, so an older commit can't finish last.
+concurrency:
+  group: deploy-${{ github.ref }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Deploy
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
