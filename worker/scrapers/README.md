@@ -23,14 +23,17 @@ Each run scrapes every course and section Testudo lists for a semester,
 compares them with what D1 has, and writes only the differences: changed
 courses and seat counts get updated, a section whose meetings or instructors
 changed gets those replaced, and courses and sections Testudo no longer lists
-get deleted. A run that fails to load any page stops before writing, so a
-Testudo outage can't delete a semester.
+get deleted. Testudo drops many sections from past terms, so scraping an old
+semester deletes them. If any page of a semester fails to load, nothing is
+written for that semester, so a Testudo outage can't delete one.
 
 D1's free plan allows 100,000 rows written a day, counting every index entry,
 and when they run out every query fails until midnight UTC, including the
 API's. A quiet night writes a few thousand rows. The first scrape of a new
-semester writes about 100,000, so a run stops at 90,000 rows
-(`--max-rows-written`) and the next night's run finishes the rest. Seat counts
+semester writes about 100,000, so writing stops once 90,000 rows have been
+written that UTC day (`--max-rows-written`), and the next night's run finishes
+the rest. With `--remote` the count includes earlier runs that day, read from
+D1's analytics, so the API token also needs Account Analytics Read. Seat counts
 are written first and deletes last.
 
 ## Bus and majors
