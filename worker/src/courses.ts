@@ -10,7 +10,7 @@ import {
   COURSE_COLUMNS, CourseRow, courseV0, courseV1, renderSections, SECTION_COLUMNS, SectionRow,
 } from './models.ts';
 import { rubySplit, rubyToS } from './ruby.ts';
-import { all, orderBy, parseQueryV0, parseQueryV1, parseSorting, pgInt, Where } from './sql.ts';
+import { all, compareCollated, orderBy, parseQueryV0, parseQueryV1, parseSorting, pgInt, Where } from './sql.ts';
 
 const BETA_DOCS = 'https://beta.umd.io/#tag/courses';
 const V0_DOCS = 'https://docs.umd.io/courses/';
@@ -123,10 +123,13 @@ async function allDepts(c: Ctx): Promise<string> {
   const rows = await all<{ dept_id: string | null; department: string | null }>(
     c, null, 'SELECT DISTINCT dept_id, department FROM courses', [],
   );
+  // Ruby sorts the hash-ordered DISTINCT rows by dept_id with an unstable
+  // sort, so the order of names under one dept_id has no rule. The droplet
+  // lists them in collation order, so that's the tiebreak here.
   rows.sort((a, b) => {
     const x = a.dept_id ?? '';
     const y = b.dept_id ?? '';
-    return x < y ? -1 : x > y ? 1 : 0;
+    return x < y ? -1 : x > y ? 1 : compareCollated(a.department, b.department);
   });
   return json(rows.map((r) => ({ dept_id: r.dept_id, department: r.department })));
 }

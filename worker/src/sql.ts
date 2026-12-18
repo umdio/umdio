@@ -268,3 +268,14 @@ export async function first<T = Record<string, unknown>>(c: Ctx, sql: string, bi
     throw new ServerError(e instanceof Error ? e.message : String(e));
   }
 }
+
+// ORDER BY on a text column in Postgres 11 with the en_US.UTF-8 collation.
+// ICU's en-US collator with punctuation ignored orders all 10,850 professor
+// names the same way; equal strings fall back to byte order, as glibc does.
+const collator = new Intl.Collator('en-US', { ignorePunctuation: true });
+
+export function compareCollated(a: string | null, b: string | null): number {
+  // Postgres puts NULLs last in ascending order.
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+}

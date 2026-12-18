@@ -10,20 +10,13 @@ import { App, Ctx, Halt, notFoundError, ServerError, json } from './app.ts';
 import { beginPaginate, endPaginate, fixSem, Page, renameParam, upperParam } from './helpers.ts';
 import { JsonValue, toJson } from './json.ts';
 import { intToS } from './models.ts';
-import { all, parseQueryV0, parseSorting, SortKey, Where } from './sql.ts';
+import { all, compareCollated as compareNames, parseQueryV0, parseSorting, SortKey, Where } from './sql.ts';
 
 interface ProfRow {
   professor_id: number;
   name: string | null;
 }
 
-const collator = new Intl.Collator('en-US', { ignorePunctuation: true });
-
-function compareNames(a: string | null, b: string | null): number {
-  // Postgres puts NULLs last in ascending order.
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-  return collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
-}
 
 function sortProfs(rows: ProfRow[], sort: SortKey[]): void {
   for (const k of sort) {

@@ -61,6 +61,7 @@ function compile(pattern: string, suffix = ''): { re: RegExp; names: string[] } 
   for (const tok of pattern.split(/(:[a-z_]+|\*)/)) {
     if (tok === '') continue;
     if (tok === '*') {
+      names.push('splat');
       src += '(.*?)';
     } else if (tok.startsWith(':')) {
       names.push(tok.slice(1));
