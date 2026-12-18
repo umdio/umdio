@@ -141,13 +141,20 @@ export const DIFFERENCES: Difference[] = [
     id: 'v0-most-recent-500',
     description:
       'v0 never supported semester=most_recent. On the droplet it gets past check_semester and fails on the ' +
-      "integer cast in Postgres with a 500. The Worker returns a 400 for it, like any semester that isn't 6 digits.",
+      'integer cast in Postgres with a 500. The Worker also lets it past the semester check, then returns a 400 ' +
+      'for a non-integer semester, like any other malformed parameter.',
     path: /^\/v0\/.*semester=most_recent/,
-    response: {
-      status: 400,
-      headers: JSON_HEADERS,
-      body: '{"error_code":400,"message":"Invalid semester parameter! semester must be 6 digits"}',
-    },
+    response: { status: 400, headers: JSON_HEADERS, body: MALFORMED },
+  },
+  {
+    id: 'waitlist-whitespace',
+    description:
+      'Testudo pads section waitlist counts with newlines and indentation, and the Ruby scraper stored them as they ' +
+      'were, so the droplet can return "\\n          \\n   1\\n   ". The TypeScript scraper strips the whitespace and ' +
+      'stores "1". Sections with no count are "0" on both. Rows loaded from the dump keep the padding until the ' +
+      'scraper rewrites them, so this only shows against scraped data.',
+    path: /\/courses\/|expand=sections/,
+    json: ['$[*].waitlist', '$[*][*].waitlist', '$[*].sections[*].waitlist'],
   },
   {
     id: 'v0-professors-department-filter',
