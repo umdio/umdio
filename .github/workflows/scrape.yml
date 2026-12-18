@@ -1,0 +1,77 @@
+name: scrape
+
+# Nightly courses scrape into D1, at the time the droplet's cron ran it, and
+# the map scraper by hand.
+#
+# Needs the repository secrets CLOUDFLARE_API_TOKEN (D1 edit, and R2 write if
+# the archive is on) and CLOUDFLARE_ACCOUNT_ID, and the repository variable
+# D1_DATABASE_ID. The job is skipped until D1_DATABASE_ID is set. Setting the
+# variable ARCHIVE_BUCKET to an R2 bucket name also uploads each night's
+# parsed scrape there.
+
+on:
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+    inputs:
+      scraper:
+        description: Scraper to run
+        type: choice
+        options: [courses, map]
+        default: courses
+      semesters:
+        description: Semesters or years for courses, space-separated (default is the current and next semesters)
+        required: false
+
+concurrency:
+  group: scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    if: vars.D1_DATABASE_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: worker/scrapers
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/scrapers/package-lock.json
+      - run: npm ci
+
+      - name: Scrape courses
+        if: github.event_name == 'schedule' || inputs.scraper == 'courses'
+        env:
+          SEMESTERS: ${{ inputs.semesters }}
+        run: npx tsx src/cli.ts courses $SEMESTERS --remote --archive-dir archive
+
+      - name: Archive the scrape to R2
+        if: vars.ARCHIVE_BUCKET != '' && (github.event_name == 'schedule' || inputs.scraper == 'courses')
+        env:
+          BUCKET: ${{ vars.ARCHIVE_BUCKET }}
+        run: |
+          date=$(date -u +%F)
+          for f in archive/*.json.gz; do
+            # A semester is about 1 MB gzipped. Anything far bigger means the
+            # scrape went wrong, so it isn't uploaded.
+            size=$(stat -c %s "$f")
+            if [ "$size" -gt 20000000 ]; then
+              echo "::error::$f is $size bytes, not uploading"
+              exit 1
+            fi
+            semester=$(basename "$f" .json.gz)
+            npx wrangler r2 object put "$BUCKET/courses/$semester/$date.json.gz" --file "$f" --content-type application/json --content-encoding gzip --remote
+          done
+
+      - name: Scrape map
+        if: inputs.scraper == 'map'
+        run: npx tsx src/cli.ts map --remote
