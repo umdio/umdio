@@ -63,22 +63,47 @@ interface Exempt {
   pattern: RegExp;
 }
 
-export function compare(c: Case, expected: Recorded, actual: Recorded): Result {
+// applyDifferences is false when both sides are the droplet, such as the local
+// copy compared with a recording from api.umd.io.
+export function compare(c: Case, expected: Recorded, actual: Recorded, applyDifferences = true): Result {
   const diffs: Diff[] = [];
   const allowed = new Set<string>();
-  const differences = differencesFor(c.path);
+  const differences = applyDifferences ? differencesFor(c.method ?? 'GET', c.path) : [];
 
-  if (expected.status !== actual.status) {
-    diffs.push({ kind: 'status', detail: `expected ${expected.status}, got ${actual.status}` });
+  // What the Worker returns instead, where differences.ts says so. Later
+  // entries override earlier ones.
+  let status = expected.status;
+  let body: { id: string; text: string } | undefined;
+  const fixedHeaders = new Map<string, { id: string; value: string | null }>();
+  const looseHeaders = new Map<string, string>();
+  let decodeUrls: string | undefined;
+  for (const d of differences) {
+    if (d.response?.status !== undefined) status = d.response.status;
+    if (d.response?.body !== undefined) body = { id: d.id, text: d.response.body };
+    for (const [h, value] of Object.entries(d.response?.headers ?? {})) fixedHeaders.set(h, { id: d.id, value });
+    for (const h of d.headers ?? []) looseHeaders.set(h, d.id);
+    if (d.decodeUrls) decodeUrls = d.id;
+  }
+  const statusChanged = differences.find((d) => d.response?.status !== undefined && d.response.status !== expected.status);
+  if (statusChanged) allowed.add(statusChanged.id);
+
+  if (status !== actual.status) {
+    diffs.push({ kind: 'status', detail: `expected ${status}, got ${actual.status}` });
   }
 
-  const exemptHeaders = new Map<string, string>();
-  for (const d of differences) for (const h of d.headers ?? []) exemptHeaders.set(h, d.id);
-  compareHeaders(expected, actual, exemptHeaders, diffs, allowed);
+  compareHeaders(expected, actual, { fixedHeaders, looseHeaders, decodeUrls }, diffs, allowed);
 
-  // The droplet returns a 500 when a query fails, with a Ruby backtrace as the
-  // body. Only the status and headers are compared.
-  if (expected.status === 500 || c.method === 'HEAD') return { diffs, allowed: [...allowed] };
+  if (body) {
+    if (actual.body !== body.text) {
+      diffs.push({ kind: 'body', detail: `${body.id}: text differs at offset ${firstDifference(body.text, actual.body)}: ${excerpt(body.text, actual.body)}` });
+    } else if (actual.body !== expected.body) allowed.add(body.id);
+    return { diffs, allowed: [...allowed] };
+  }
+  // When the status changed, the droplet's body is for a different status
+  // and there is nothing to compare with. A 500 from the droplet is a Sinatra
+  // debug page with a Ruby backtrace, so only the status and headers are
+  // compared.
+  if (statusChanged || expected.status === 500 || c.method === 'HEAD') return { diffs, allowed: [...allowed] };
 
   if (c.compare === 'shape') {
     compareTopLevelKeys(expected.body, actual.body, diffs);
@@ -90,13 +115,15 @@ export function compare(c: Case, expected: Recorded, actual: Recorded): Result {
   if (e.ok && a.ok) {
     const exempt: Exempt[] = differences.flatMap((d) => (d.json ?? []).map((p) => ({ id: d.id, pattern: jsonPathPattern(p) })));
     const bodyDiffs: Diff[] = [];
-    deepDiff(e.value, a.value, '$', { diffs: bodyDiffs, exempt, allowed });
+    const bodyAllowed = new Set<string>();
+    deepDiff(e.value, a.value, '$', { diffs: bodyDiffs, exempt, allowed: bodyAllowed });
+    for (const id of bodyAllowed) allowed.add(id);
     // These routes sort their results, so the top-level order has to match.
     if (SORTED_ROUTES.test(new URL(c.path, 'http://x').pathname)) {
       for (const d of bodyDiffs) if (d.kind === 'order' && d.detail.startsWith('$:')) d.kind = 'body';
     }
     diffs.push(...bodyDiffs);
-    if (bodyDiffs.length === 0 && allowed.size === 0 && expected.body !== actual.body) {
+    if (bodyDiffs.length === 0 && bodyAllowed.size === 0 && expected.body !== actual.body) {
       diffs.push({ kind: 'bytes', detail: `same JSON, different bytes at offset ${firstDifference(expected.body, actual.body)}: ${excerpt(expected.body, actual.body)}` });
     }
   } else {
@@ -113,37 +140,57 @@ export function compare(c: Case, expected: Recorded, actual: Recorded): Result {
   return { diffs, allowed: [...allowed] };
 }
 
-function compareHeaders(
-  expected: Recorded,
-  actual: Recorded,
-  exemptHeaders: Map<string, string>,
-  diffs: Diff[],
-  allowed: Set<string>,
-) {
+interface HeaderRules {
+  // Headers whose Worker value differences.ts gives. null means not sent.
+  fixedHeaders: Map<string, { id: string; value: string | null }>;
+  // Headers whose values aren't compared.
+  looseHeaders: Map<string, string>;
+  // The ID of the entry that compares URL headers after decoding them.
+  decodeUrls?: string;
+}
+
+function compareHeaders(expected: Recorded, actual: Recorded, rules: HeaderRules, diffs: Diff[], allowed: Set<string>) {
   // The droplet sends `Link: ` with an empty value on a single page of
   // results. Workers drop headers with empty values from the response, and a
   // client can't tell an empty Link header from a missing one, so headers with
   // empty values count as absent on both sides.
   const want = present(expected.headers);
   const have = present(actual.headers);
+
+  for (const [name, { id, value }] of rules.fixedHeaders) {
+    const got = have[name] ?? null;
+    if (got !== value) {
+      diffs.push({ kind: 'header', detail: `${name}: ${id} expects ${JSON.stringify(value)}, got ${JSON.stringify(got)}` });
+    } else if ((want[name] ?? null) !== got) allowed.add(id);
+  }
+
   for (const [name, value] of Object.entries(want)) {
-    if (IGNORED_HEADERS.has(name)) continue;
+    if (IGNORED_HEADERS.has(name) || rules.fixedHeaders.has(name)) continue;
     const got = have[name];
     if (got === undefined) {
       diffs.push({ kind: 'header', detail: `${name}: missing, expected ${JSON.stringify(value)}` });
       continue;
     }
-    const w = URL_HEADERS.has(name) ? normalizeOrigin(value, expected.base) : value;
-    const h = URL_HEADERS.has(name) ? normalizeOrigin(got, actual.base) : got;
+    let w = URL_HEADERS.has(name) ? normalizeOrigin(value, expected.base) : value;
+    let h = URL_HEADERS.has(name) ? normalizeOrigin(got, actual.base) : got;
     if (w === h) continue;
-    const id = exemptHeaders.get(name);
+    if (URL_HEADERS.has(name) && rules.decodeUrls) {
+      w = decodeURIComponent(w);
+      h = decodeURIComponent(h);
+      if (w === h) {
+        allowed.add(rules.decodeUrls);
+        continue;
+      }
+    }
+    const id = rules.looseHeaders.get(name);
     if (id) allowed.add(id);
     else diffs.push({ kind: 'header', detail: `${name}: expected ${JSON.stringify(w)}, got ${JSON.stringify(h)}` });
   }
   for (const name of Object.keys(have)) {
-    if (WATCHED_HEADERS.has(name) && !(name in want)) {
-      diffs.push({ kind: 'header', detail: `${name}: not sent by the droplet, got ${JSON.stringify(have[name])}` });
-    }
+    if (!WATCHED_HEADERS.has(name) || name in want || rules.fixedHeaders.has(name)) continue;
+    const id = rules.looseHeaders.get(name);
+    if (id) allowed.add(id);
+    else diffs.push({ kind: 'header', detail: `${name}: not sent by the droplet, got ${JSON.stringify(have[name])}` });
   }
 }
 
@@ -194,7 +241,7 @@ function deepDiff(e: unknown, a: unknown, path: string, ctx: DiffContext) {
   if (exempt) {
     const before = diffs.length;
     shapeDiff(e, a, path, diffs);
-    if (diffs.length === before && unordered(e) !== unordered(a)) ctx.allowed.add(exempt.id);
+    if (diffs.length === before && JSON.stringify(e) !== JSON.stringify(a)) ctx.allowed.add(exempt.id);
     return;
   }
   if (typeOf(e) !== typeOf(a)) {

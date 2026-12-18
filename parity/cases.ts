@@ -113,7 +113,9 @@ export const CASES: Case[] = [
   { name: 'v1-sections-no-params', path: '/v1/courses/sections', status: 200 },
   { name: 'v1-sections-seats-gt', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&open_seats=5%7Cgt`, status: 200 },
   { name: 'v1-sections-seats-leq', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&seats=30%7Cleq`, status: 200 },
-  { name: 'v1-sections-waitlist-neq', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&waitlist=0%7Cneq`, status: 200 },
+  { name: 'v1-sections-seats-neq', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&seats=30%7Cneq&per_page=5`, status: 200 },
+  { name: 'v1-sections-full-last-page', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC141&per_page=6`, status: 200 },
+  { name: 'v1-courses-filter-empty-op', path: `/v1/courses?credits=3%7C&dept_id=CMSC&semester=${STABLE}`, status: 500 },
   { name: 'v1-sections-meeting-filter-ignored', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&days=MWF`, status: 200 },
   { name: 'v1-sections-meeting-dot-filter-ignored', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&meetings.building=IRB`, status: 200 },
   { name: 'v1-sections-unknown-param', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&foo=bar`, status: 200 },
@@ -261,7 +263,7 @@ export const CASES: Case[] = [
   { name: 'v0-professors-by-name-none', path: '/v0/professors?name=Jason%20Filippou', status: 404 },
   { name: 'v0-professors-by-course', path: `/v0/professors?courses=CMSC131&semester=${STABLE}`, status: 200 },
   { name: 'v0-professors-semester', path: '/v0/professors?semester=201801', status: 200 },
-  { name: 'v0-professors-departments-column-missing', path: '/v0/professors?departments=ENGL', status: 500 },
+  { name: 'v0-professors-departments', path: `/v0/professors?departments=ENGL&semester=${STABLE}`, status: 500 },
   { name: 'v0-professors-semester-no-data', path: '/v0/professors?semester=202705', status: 400 },
 
   // Map

@@ -10,17 +10,62 @@ export interface Difference {
   id: string;
   // What the droplet does, and what the Worker does instead.
   description: string;
-  // Which responses it applies to, matched against the request path.
-  path: RegExp;
-  // Headers whose values aren't compared. They must still be present.
+  // Which requests it applies to, matched against the request path and
+  // query. An entry without a path describes a fix that no case reaches.
+  path?: RegExp;
+  method?: 'GET' | 'HEAD' | 'OPTIONS';
+  // Headers whose values aren't compared. If the droplet sends one, the
+  // Worker must send it too, and the Worker may send one the droplet doesn't.
   headers?: string[];
   // JSON locations whose values aren't compared, written as paths from the
   // body's root, with [*] for any list index: '$[*].sections'. Keys and
   // types inside them are still compared.
   json?: string[];
+  // Compare Link, X-Next-Page and X-Prev-Page after decoding them.
+  decodeUrls?: boolean;
+  // What the Worker returns instead of what the droplet returns. A header
+  // set to null must not be sent. When the status differs from the
+  // droplet's and no body is given, the body isn't compared.
+  response?: {
+    status?: number;
+    headers?: Record<string, string | null>;
+    body?: string;
+  };
 }
 
+const JSON_HEADERS = {
+  'content-type': 'application/json',
+  'cache-control': 'public, max-age=86400',
+  'x-content-type-options': 'nosniff',
+};
+
+const MALFORMED = '{"error_code":400,"message":"Malformed parameters"}';
+
 export const DIFFERENCES: Difference[] = [
+  {
+    id: 'cors-on-errors',
+    description:
+      'nginx on the droplet adds the CORS headers with add_header but without `always`, so they are only sent on ' +
+      'GET responses with a 2xx or 3xx status. Browsers then cannot read error bodies. The Worker sends them on ' +
+      'every response.',
+    path: /./,
+    response: {
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET',
+        'access-control-allow-headers': 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range',
+        'access-control-expose-headers': 'Content-Length,Content-Range',
+      },
+    },
+  },
+  {
+    id: 'spec-cors-header-twice',
+    description:
+      'On the droplet, /v1/spec.yaml sends Access-Control-Allow-Origin twice, once from the app and once from ' +
+      'nginx, and browsers reject "*, *". The Worker sends it once.',
+    path: /^\/v1\/spec\.yaml$/,
+    response: { headers: { 'access-control-allow-origin': '*' } },
+  },
   {
     id: 'course-sections-always-empty',
     description:
@@ -47,6 +92,85 @@ export const DIFFERENCES: Difference[] = [
     headers: ['link', 'x-prev-page'],
   },
   {
+    id: 'next-link-on-full-last-page',
+    description:
+      'The droplet sends a next-page link whenever a page is full, including a full last page. The Worker sends it ' +
+      'only when rows remain after this page.',
+    path: /^\/v1\/courses\/sections\?semester=202308&course_id=CMSC141&per_page=6$/,
+    response: { headers: { link: null, 'x-next-page': null } },
+  },
+  {
+    id: 'pagination-on-unfiltered-lists',
+    description:
+      'On the droplet, /v1/professors, /v1/courses/sections and /v0/courses/sections with no filters return a page ' +
+      'without pagination headers, because the code returns before setting them. The Worker sends X-Total-Count and ' +
+      'the page links on every paginated list.',
+    path: /^\/v1\/professors(\?(page|per_page)=[^&]*(&(page|per_page)=[^&]*)?)?$/,
+    headers: ['x-total-count', 'link', 'x-next-page', 'x-prev-page'],
+  },
+  {
+    id: 'pagination-urls-encoded',
+    description:
+      'The droplet builds pagination links from the decoded query, so a value containing &, # or a space gives a ' +
+      'broken link. The Worker URL-encodes every key and value, so | and , also appear as %7C and %2C. The links ' +
+      'are compared after decoding.',
+    path: /[?&][^=]*=[^&]*(\||%7C|,)/i,
+    decodeUrls: true,
+  },
+  {
+    id: 'neq-means-equal',
+    description:
+      'On the droplet, v1 `field=value|neq` and v0 `field!=value` return rows equal to the value: Sequel.~ wraps the ' +
+      '!= condition and negates it back to equality. openapi.yaml documents neq as not-equal, and the Worker ' +
+      'returns rows not equal to the value.',
+    path: /%7Cneq|\|neq|!=/i,
+    json: ['$'],
+    headers: ['link', 'x-next-page'],
+  },
+  {
+    id: 'malformed-parameters-500',
+    description:
+      'On the droplet, these requests reach Postgres, which raises, and the app returns a 500 debug page: an unknown ' +
+      'sort column, `sort=` (which sorts by a pid column sections does not have), a non-integer value for an integer ' +
+      'column such as a | semester on routes that compare it as an integer, a page number past bigint, and a filter ' +
+      'with nothing after the | (a NoMethodError in Ruby). The Worker returns a 400.',
+    path: /sort=bogus|\/sections\?.*sort=($|&)|^\/v1\/courses\/CMSC131\?semester=202308%7Ceq$|^\/v0\/courses\?dept_id=CMSC&semester=202308%7Ceq$|credits=3%7C&/,
+    response: { status: 400, headers: JSON_HEADERS, body: MALFORMED },
+  },
+  {
+    id: 'v0-most-recent-500',
+    description:
+      'v0 never supported semester=most_recent. On the droplet it gets past check_semester and fails on the ' +
+      "integer cast in Postgres with a 500. The Worker returns a 400 for it, like any semester that isn't 6 digits.",
+    path: /^\/v0\/.*semester=most_recent/,
+    response: {
+      status: 400,
+      headers: JSON_HEADERS,
+      body: '{"error_code":400,"message":"Invalid semester parameter! semester must be 6 digits"}',
+    },
+  },
+  {
+    id: 'v0-professors-department-filter',
+    description:
+      'On the droplet, v0 /professors?departments= or dept_id= filters sections on a dept_id column that does not ' +
+      "exist, so it always returns a 500. The Worker filters on the first four characters of the section's course_id.",
+    path: /^\/v0\/professors\?(.*&)?(departments|dept_id)=/,
+    response: { status: 200, headers: JSON_HEADERS },
+    headers: ['x-total-count', 'link', 'x-next-page'],
+  },
+  {
+    id: 'sinatra-404-page',
+    description:
+      'The droplet answers methods other than GET and HEAD with Sinatra\'s development-mode HTML 404 page. The Worker ' +
+      'returns the same JSON 404 as for an unknown path.',
+    method: 'OPTIONS',
+    path: /./,
+    response: {
+      headers: { ...JSON_HEADERS, 'x-cascade': null, 'x-frame-options': null, 'x-xss-protection': null },
+      body: '{"error_code":404,"message":"We couldn\'t find what you\'re looking for. Please see the docs for more information.","docs":"https://beta.umd.io/"}',
+    },
+  },
+  {
     id: 'whole-table-loads-time-out',
     description:
       'On the droplet, /v0/courses/sections and /v1/professors?name=... without course_id or semester return 502. ' +
@@ -55,8 +179,21 @@ export const DIFFERENCES: Difference[] = [
       'answer, and are never sent to api.umd.io.',
     path: /^\/v0\/courses\/sections\?|^\/v1\/professors\?name=/,
   },
+  {
+    id: 'error-500-debug-page',
+    description:
+      "When a query fails, the droplet returns Sinatra's debug page with a Ruby backtrace. The Worker returns " +
+      '{"error_code":500,"message":"Something went wrong on our end."} with Cache-Control: no-store and logs the ' +
+      'error. After the fixes above, no case gets a 500 from the Worker.',
+  },
+  {
+    id: 'null-list-500',
+    description:
+      'On the droplet, a course with a null gen_ed or a bus route with null paths gives a 500. The Worker renders ' +
+      'them as []. No row in the current data has either.',
+  },
 ];
 
-export function differencesFor(path: string): Difference[] {
-  return DIFFERENCES.filter((d) => d.path.test(path));
+export function differencesFor(method: string, path: string): Difference[] {
+  return DIFFERENCES.filter((d) => d.path?.test(path) && (!d.method || d.method === method));
 }

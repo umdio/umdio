@@ -57,11 +57,17 @@ the clients do.
   drop headers with empty values.
 - JSON bodies are compared as parsed JSON. If the JSON is equal but the bytes
   differ, the case fails with a `bytes` difference.
-- When an entry in `differences.ts` matches the case's path, the headers it
-  lists only have to be present, and the JSON paths it lists only have to have
-  the same keys and value types. A null matches any type, and an empty list
-  matches any list. `compare` prints the IDs of the entries that hid a
-  difference. `run.ts` stops if an entry matches no case.
+- Where an entry in `differences.ts` matches the case's method and path, it
+  changes what the Worker is expected to return. An entry can give the
+  Worker's status, header values and body exactly, or set a header to null so
+  that the Worker must not send it. It can list headers whose values aren't
+  compared, and JSON paths where only the keys and value types are compared. A
+  null matches any type there, and an empty list matches any list. It can also
+  have the pagination URLs compared after decoding. `compare` prints the IDs
+  of the entries that hid a difference. `run.ts` stops if an entry with a path
+  matches no case. Entries without a path describe fixes that no case reaches.
+- `--no-differences` turns `differences.ts` off. Use it when both sides are the
+  droplet, such as the local copy compared with a recording from api.umd.io.
 - Most lists in a response come from queries without ORDER BY, and Postgres can
   return their rows in a different order on the next request. A difference only
   in the order of such a list is printed but doesn't fail the case. The top
@@ -70,7 +76,8 @@ the clients do.
   `/courses/departments`, `/courses/list` and `/professors`. `--strict-order`
   fails every order difference.
 - For a 500, only the status and headers are compared. The droplet's body is a
-  Sinatra debug page with a Ruby backtrace.
+  Sinatra debug page with a Ruby backtrace. The body isn't compared either when
+  `differences.ts` changes the status without giving a body.
 - The live bus routes (`arrivals`, `locations`) pass the Umo feed through, and
   the feed changes between requests. For those routes, both bodies must be JSON
   objects with the same top-level keys.

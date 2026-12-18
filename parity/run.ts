@@ -1,6 +1,6 @@
 // Usage:
 //   node parity/run.ts record  --base <url> --out <dir>      [--only <text>]
-//   node parity/run.ts compare --base <url> --snapshot <dir> [--only <text>]
+//   node parity/run.ts compare --base <url> --snapshot <dir> [--only <text>] [--no-differences]
 //
 // `record` requests every case from one server (the droplet, or the local copy
 // in parity/droplet) and saves the responses, one JSON file per case. It
@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CASES, type Case } from './cases.ts';
 import { compare, type Recorded } from './compare.ts';
-import { DIFFERENCES } from './differences.ts';
+import { DIFFERENCES, differencesFor } from './differences.ts';
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -29,6 +29,7 @@ const { positionals, values } = parseArgs({
     only: { type: 'string' },
     'delay-ms': { type: 'string' },
     'strict-order': { type: 'boolean' },
+    'no-differences': { type: 'boolean' },
   },
 });
 
@@ -50,7 +51,7 @@ for (const c of CASES) {
   names.add(c.name);
 }
 for (const d of DIFFERENCES) {
-  if (!CASES.some((c) => d.path.test(c.path))) throw new Error(`differences.ts entry ${d.id} matches no case`);
+  if (d.path && !CASES.some((c) => differencesFor(c.method ?? 'GET', c.path).includes(d))) throw new Error(`differences.ts entry ${d.id} matches no case`);
 }
 
 async function request(c: Case): Promise<Recorded> {
@@ -114,7 +115,7 @@ async function compareAll(snapshotDir: string) {
     if (i > 0) await sleep(delayMs);
     const expected: Recorded = JSON.parse(readFileSync(file, 'utf8'));
     const actual = await request(c);
-    const { diffs, allowed } = compare(c, expected, actual);
+    const { diffs, allowed } = compare(c, expected, actual, !values['no-differences']);
     const notes: string[] = [];
     if (allowed.length) notes.push(`differs as listed: ${allowed.join(', ')}`);
     // Most lists come from queries without ORDER BY, and Postgres can return
