@@ -1,0 +1,167 @@
+// professors_controller.rb.
+//
+// Postgres sorted names with the en_US collation, which ignores case and
+// punctuation (and spaces) on the first pass. SQLite can only sort bytewise,
+// so the matching professors are sorted here with an ICU collator set to
+// ignore punctuation. That matches Postgres 11's order for every name in the
+// 2026-12-17 dump. professors has two columns, so every sort can be done here.
+
+import { App, Ctx, Halt, notFoundError, ServerError, json } from './app.ts';
+import { beginPaginate, endPaginate, fixSem, Page, renameParam, upperParam } from './helpers.ts';
+import { JsonValue, toJson } from './json.ts';
+import { intToS } from './models.ts';
+import { all, parseQueryV0, parseSorting, SortKey, Where } from './sql.ts';
+
+interface ProfRow {
+  professor_id: number;
+  name: string | null;
+}
+
+const collator = new Intl.Collator('en-US', { ignorePunctuation: true });
+
+function compareNames(a: string | null, b: string | null): number {
+  // Postgres puts NULLs last in ascending order.
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function sortProfs(rows: ProfRow[], sort: SortKey[]): void {
+  for (const k of sort) {
+    if (k.col !== 'name' && k.col !== 'professor_id') {
+      throw new ServerError(`PG::UndefinedColumn: ERROR:  column "${k.col}" does not exist`);
+    }
+  }
+  rows.sort((a, b) => {
+    for (const k of sort) {
+      const d = k.col === 'name' ? compareNames(a.name, b.name) : a.professor_id - b.professor_id;
+      if (d !== 0) return k.desc ? -d : d;
+    }
+    return 0;
+  });
+}
+
+// The page of professors matching `where`, sorted.
+async function findPage(c: Ctx, where: Where, sort: SortKey[], pg: Page): Promise<ProfRow[]> {
+  const rows = await all<ProfRow>(c, where, `SELECT professor_id, name FROM professors WHERE ${where.sql()}`, where.binds);
+  sortProfs(rows, sort);
+  const start = pg.offset > BigInt(rows.length) ? rows.length : Number(pg.offset);
+  return rows.slice(start, start + pg.limit);
+}
+
+// Each professor's sections, as (course_id, semester), in section_id order.
+async function taughtBy(c: Ctx, profs: ProfRow[]): Promise<Map<number, { course_id: string | null; semester: number | null }[]>> {
+  const out = new Map<number, { course_id: string | null; semester: number | null }[]>();
+  if (profs.length === 0) return out;
+  const rows = await all<{ professor_id: number; course_id: string | null; semester: number | null }>(
+    c, null,
+    'SELECT ps.professor_id, s.course_id, s.semester FROM professors_sections ps ' +
+      'JOIN sections s ON s.section_id = ps.section_id ' +
+      'WHERE ps.professor_id IN (SELECT value FROM json_each(?)) ORDER BY ps.professor_id, ps.section_id',
+    [JSON.stringify(profs.map((p) => p.professor_id))],
+  );
+  for (const r of rows) {
+    let list = out.get(r.professor_id);
+    if (!list) out.set(r.professor_id, (list = []));
+    list.push(r);
+  }
+  return out;
+}
+
+function uniq<T>(xs: T[], keyOf: (x: T) => string = String): T[] {
+  const seen = new Set<string>();
+  return xs.filter((x) => {
+    const k = keyOf(x);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+// Professor#to_v1
+async function renderV1(c: Ctx, profs: ProfRow[]): Promise<JsonValue[]> {
+  const taught = await taughtBy(c, profs);
+  return profs.map((p) => {
+    const list = (taught.get(p.professor_id) ?? [])
+      .filter((s) => s.course_id !== null)
+      .map((s) => ({ course_id: s.course_id, semester: intToS(s.semester) }));
+    return { name: p.name, taught: uniq(list, (t) => `${t.course_id}\u0000${t.semester}`) };
+  });
+}
+
+// Professor#to_v0
+async function renderV0(c: Ctx, profs: ProfRow[]): Promise<JsonValue[]> {
+  const taught = await taughtBy(c, profs);
+  return profs.map((p) => {
+    const ss = (taught.get(p.professor_id) ?? []).filter((s) => s.course_id !== null);
+    return {
+      name: p.name,
+      semester: uniq(ss.map((s) => intToS(s.semester))),
+      courses: uniq(ss.map((s) => s.course_id as string)),
+      department: uniq(ss.map((s) => [...(s.course_id as string)].slice(0, 4).join(''))),
+    };
+  });
+}
+
+// professors.professor_id IN (professors with a section matching `sections`),
+// which is how Sequel filters a many_to_many association by a dataset.
+function withSections(where: Where, sections: Where): void {
+  where.add(
+    'professor_id IN (SELECT ps.professor_id FROM sections JOIN professors_sections ps ON ps.section_id = sections.section_id ' +
+      `WHERE ${sections.sql()})`,
+    ...sections.binds,
+  );
+  if (sections.error) where.fail(sections.error);
+}
+
+export function registerProfessors(app: App): void {
+  app.before('/v1/professors*', async (c) => {
+    renameParam(c, 'course', 'course_id');
+    renameParam(c, 'courses', 'course_id');
+    upperParam(c, 'course_id');
+  });
+
+  app.get('/v1/professors', async (c) => {
+    const pg = await beginPaginate(c, 'professors');
+    const sort = parseSorting(c, 'name');
+    const where = parseQueryV0(c, 'professors', ['name']);
+    const sections = parseQueryV0(c, 'sections', ['semester', 'course_id']);
+
+    if (where.empty && sections.empty) {
+      return json(await renderV1(c, await findPage(c, where, sort, pg)));
+    }
+    // With no section filter the Ruby matched professors against every
+    // section, so this keeps professors who have at least one.
+    withSections(where, sections);
+    const res = await renderV1(c, await findPage(c, where, sort, pg));
+    endPaginate(c, pg, res.length);
+    if (res.length === 0) {
+      throw new Halt(404, notFoundError('There were no professors that matched your search.', 'https://beta.umd.io/#tag/professors'));
+    }
+    return json(res);
+  });
+
+  app.before('/v0/professors*', async (c) => {
+    renameParam(c, 'courses', 'course_id');
+    renameParam(c, 'departments', 'dept_id');
+    upperParam(c, 'course_id');
+    upperParam(c, 'dept_id');
+    await fixSem(c);
+  });
+
+  app.get('/v0/professors', async (c) => {
+    const pg = await beginPaginate(c, 'professors');
+    const sort = parseSorting(c, 'name');
+    const where = parseQueryV0(c, 'professors', ['name']);
+    const sections = parseQueryV0(c, 'sections', ['semester', 'course_id', 'dept_id']);
+    withSections(where, sections);
+    const res = await renderV0(c, await findPage(c, where, sort, pg));
+    endPaginate(c, pg, res.length);
+    if (res.length === 0) {
+      throw new Halt(
+        404,
+        toJson({ error_code: 404, message: 'There were no professors that matched your search.', docs: 'https://docs.umd.io/professors' }),
+      );
+    }
+    return json(res);
+  });
+}
