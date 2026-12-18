@@ -178,11 +178,6 @@ async function main() {
     console.error(`${table}: ${rows} rows`);
   }
 
-  out.write(`INSERT OR REPLACE INTO table_counts (name, n) VALUES
-  ('courses', (SELECT count(*) FROM courses)),
-  ('sections', (SELECT count(*) FROM sections)),
-  ('professors', (SELECT count(*) FROM professors));
-`);
   await new Promise<void>((res, rej) => out.end((err?: Error | null) => (err ? rej(err) : res())));
   console.error(`wrote ${outFile}`);
 

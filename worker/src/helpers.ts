@@ -3,19 +3,21 @@
 import { Ctx, Halt, ServerError } from './app.ts';
 import { toJson } from './json.ts';
 import { rubyIsNumber, rubyToI, rubyToS } from './ruby.ts';
-import { first, pgInt } from './sql.ts';
+import { first, MALFORMED, pgInt } from './sql.ts';
 
 export interface Page {
   limit: number;
   page: bigint;
+  perPage: bigint;
   offset: bigint;
-  count: number;
-  next: string;
-  prev: string;
+  // The query string with `page` replaced, from the parameters as they were
+  // when the request started.
+  query: (page: bigint) => string;
 }
 
-// begin_paginate!. The count is of the whole table, as in the Ruby.
-export async function beginPaginate(c: Ctx, table: 'courses' | 'sections' | 'professors'): Promise<Page> {
+// begin_paginate!: reads page and per_page (default 30, at most 100) and
+// writes the values used back into the parameters.
+export function beginPaginate(c: Ctx): Page {
   const p = c.params;
   let page = rubyToI(p.truthy('page') ? p.get('page') : 1n);
   if (page < 1n) page = 1n;
@@ -25,41 +27,37 @@ export async function beginPaginate(c: Ctx, table: 'courses' | 'sections' | 'pro
   if (perPage > 100n) perPage = 100n;
   if (perPage < 1n) perPage = 1n;
   p.set('per_page', perPage);
-  const limit = Number(perPage);
-
-  const base = `${c.baseUrl}${c.path}?`;
-  p.set('page', page + 1n);
-  const next = base + p.toLinkQuery();
-
-  const row = await first<{ n: number }>(c, 'SELECT n FROM table_counts WHERE name = ?', [table]);
-  const count = row?.n ?? 0;
-
-  let prevPage = page - 1n;
-  const bigCount = BigInt(count);
-  if (prevPage * perPage > bigCount) prevPage = (bigCount + perPage - 1n) / perPage;
-  p.set('page', prevPage);
-  const prev = base + p.toLinkQuery();
 
   const offset = (page - 1n) * perPage;
-  if (offset > 9223372036854775807n) throw new ServerError('PG::NumericValueOutOfRange: ERROR:  bigint out of range');
-  return { limit, page, offset, count, next, prev };
+  if (offset > 9223372036854775807n) throw new Halt(400, MALFORMED);
+
+  const entries = [...p.map];
+  const query = (n: bigint) =>
+    entries
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(k === 'page' ? String(n) : rubyToS(v))}`)
+      .join('&');
+  return { limit: Number(perPage), page, perPage, offset, query };
 }
 
-// end_paginate!
-export function endPaginate(c: Ctx, pg: Page, resultCount: number): void {
-  let link = '';
-  const hasNext = !(resultCount === 0 || resultCount < pg.limit);
-  if (hasNext) {
-    link += `<${pg.next}>; rel="next"`;
-    c.headers.set('X-Next-Page', pg.next);
+// end_paginate!: the pagination headers for a page of `resultCount` rows out
+// of `total` matching rows.
+export function endPaginate(c: Ctx, pg: Page, resultCount: number, total: number): void {
+  const base = `${c.baseUrl}${c.path}?`;
+  const links: string[] = [];
+  if (pg.offset + BigInt(resultCount) < BigInt(total)) {
+    const next = base + pg.query(pg.page + 1n);
+    links.push(`<${next}>; rel="next"`);
+    c.headers.set('X-Next-Page', next);
   }
-  if (resultCount > 0 && pg.page > 1n) link += ', ';
-  if (pg.page !== 1n) {
-    link += `<${pg.prev}>; rel="prev"`;
-    c.headers.set('X-Prev-Page', pg.prev);
+  if (pg.page > 1n) {
+    // From past the end, prev is the last page.
+    const lastPage = BigInt(total) === 0n ? 1n : (BigInt(total) + pg.perPage - 1n) / pg.perPage;
+    const prev = base + pg.query(pg.page - 1n < lastPage ? pg.page - 1n : lastPage);
+    links.push(`<${prev}>; rel="prev"`);
+    c.headers.set('X-Prev-Page', prev);
   }
-  c.headers.set('Link', link);
-  c.headers.set('X-Total-Count', String(pg.count));
+  if (links.length > 0) c.headers.set('Link', links.join(', '));
+  c.headers.set('X-Total-Count', String(total));
 }
 
 // SQLite takes OFFSET as a signed 64-bit integer.
@@ -84,7 +82,9 @@ export async function checkSemester(c: Ctx, semester: string): Promise<void> {
     throw new Halt(400, toJson({ error_code: 400, message: 'Invalid semester parameter! semester must be 6 digits' }));
   }
   const n = pgInt(semester);
-  if (n === null) throw new ServerError(`PG::InvalidTextRepresentation: ERROR:  invalid input syntax for integer: "${semester}"`);
+  if (n === null) {
+    throw new Halt(400, toJson({ error_code: 400, message: 'Invalid semester parameter! semester must be 6 digits' }));
+  }
   const row = await first(c, 'SELECT 1 AS x FROM courses WHERE semester = ? LIMIT 1', [n]);
   if (!row) throw new Halt(400, toJson({ error_code: 400, message: "We don't have data for this semester!" }));
 }

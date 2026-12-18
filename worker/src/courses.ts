@@ -10,7 +10,7 @@ import {
   COURSE_COLUMNS, CourseRow, courseV0, courseV1, renderSections, SECTION_COLUMNS, SectionRow,
 } from './models.ts';
 import { rubySplit, rubyToS } from './ruby.ts';
-import { all, compareCollated, orderBy, parseQueryV0, parseQueryV1, parseSorting, pgInt, Where } from './sql.ts';
+import { all, compareCollated, orderBy, pageAndCount, parseQueryV0, parseQueryV1, parseSorting, pgInt, Where } from './sql.ts';
 
 const BETA_DOCS = 'https://beta.umd.io/#tag/courses';
 const V0_DOCS = 'https://docs.umd.io/courses/';
@@ -157,11 +157,11 @@ async function courseSectionsByNumber(c: Ctx, docs: string): Promise<string> {
   return json(await renderSections(c, rows));
 }
 
-// The paginated section lists. v1 ignores the meeting filters (a bug in the
-// Ruby); v0 requires at least one meeting, matching the filters if given,
-// and wraps the page in an extra array.
+// The paginated section lists. v1 takes no meeting filters. v0 with any
+// filter requires at least one meeting, matching the meeting filters if
+// given, and wraps the page in an extra array.
 async function sectionList(c: Ctx, v0: boolean): Promise<string> {
-  const pg = await beginPaginate(c, 'sections');
+  const pg = beginPaginate(c);
   const sort = parseSorting(c, 'section_id');
   const where = v0
     ? parseQueryV0(c, 'sections', ['section_id_str', 'course_id', 'seats', 'semester'])
@@ -174,15 +174,12 @@ async function sectionList(c: Ctx, v0: boolean): Promise<string> {
     if (meetingWhere.error) where.fail(meetingWhere.error);
   }
   const order = orderBy('sections', sort, where);
-  const rows = await all<SectionRow>(
-    c, where,
-    `SELECT ${SECTION_COLUMNS} FROM sections WHERE ${where.sql()} ORDER BY ${order} ${limitOffset(pg)}`,
-    where.binds,
+  const [rows, total] = await pageAndCount<SectionRow>(
+    c, where, SECTION_COLUMNS, `FROM sections WHERE ${where.sql()}`, `ORDER BY ${order} ${limitOffset(pg)}`, where.binds,
   );
   const res = await renderSections(c, rows);
-  if (!filtered) return json(res);
-  endPaginate(c, pg, res.length);
-  return json(v0 ? [res] : res);
+  endPaginate(c, pg, res.length, total);
+  return json(v0 && filtered ? [res] : res);
 }
 
 export function registerCourses(app: App): void {
@@ -231,9 +228,8 @@ export function registerCourses(app: App): void {
     return json(res);
   });
 
-  // find_courses_v1. Its sections lookup read c["semester"] from a hash with
-  // symbol keys, so it always searched for a nil semester and every course
-  // comes back with "sections": [].
+  // find_courses_v1. sections is the course's section ids, or the full
+  // sections with expand=true.
   app.get('/v1/courses/:course_id', async (c) => {
     const ids = rubySplit(c.route.course_id.toUpperCase(), ',');
     validateCourseIds(ids);
@@ -249,11 +245,16 @@ export function registerCourses(app: App): void {
       c, where, `SELECT ${COURSE_COLUMNS} FROM courses WHERE ${where.sql()} ORDER BY course_id`, where.binds,
     );
     if (rows.length === 0) throw notFoundCourses(ids);
-    return json(rows.map((r) => ({ ...courseV1(r), sections: [] })));
+    const res = rows.map(courseV1);
+    const sections = await sectionsForCourses(
+      c, rows.map((r) => [r.course_id, String(r.semester)]), c.params.truthy('expand'),
+    );
+    rows.forEach((r, i) => (res[i].sections = sections.get(key(r.course_id, String(r.semester))) ?? []));
+    return json(res);
   });
 
   app.get('/v1/courses', async (c) => {
-    const pg = await beginPaginate(c, 'courses');
+    const pg = beginPaginate(c);
     upperParam(c, 'dept_id');
     const sort = parseSorting(c, 'course_id');
 
@@ -267,13 +268,11 @@ export function registerCourses(app: App): void {
       where.add('semester = (SELECT max(c2.semester) FROM courses c2 WHERE c2.course_id = courses.course_id)');
     }
     const order = orderBy('courses', sort, where);
-    const rows = await all<CourseRow>(
-      c, where,
-      `SELECT ${COURSE_COLUMNS} FROM courses WHERE ${where.sql()} ORDER BY ${order} ${limitOffset(pg)}`,
-      where.binds,
+    const [rows, total] = await pageAndCount<CourseRow>(
+      c, where, COURSE_COLUMNS, `FROM courses WHERE ${where.sql()}`, `ORDER BY ${order} ${limitOffset(pg)}`, where.binds,
     );
     const res = rows.map(courseV1);
-    endPaginate(c, pg, res.length);
+    endPaginate(c, pg, res.length, total);
 
     const expand = c.params.truthy('expand');
     const sections = await sectionsForCourses(
@@ -350,20 +349,18 @@ export function registerCourses(app: App): void {
   });
 
   app.get('/v0/courses', async (c) => {
-    const pg = await beginPaginate(c, 'courses');
+    const pg = beginPaginate(c);
     upperParam(c, 'dept_id');
     const sort = parseSorting(c, 'course_id');
     const where = parseQueryV0(c, 'courses', [
       'semester', 'course_id', 'credits', 'dept_id', 'grading_method', 'core', 'gen_ed', 'name',
     ]);
     const order = orderBy('courses', sort, where);
-    const rows = await all<CourseRow>(
-      c, where,
-      `SELECT ${COURSE_COLUMNS} FROM courses WHERE ${where.sql()} ORDER BY ${order} ${limitOffset(pg)}`,
-      where.binds,
+    const [rows, total] = await pageAndCount<CourseRow>(
+      c, where, COURSE_COLUMNS, `FROM courses WHERE ${where.sql()}`, `ORDER BY ${order} ${limitOffset(pg)}`, where.binds,
     );
     const res = rows.map(courseV0);
-    endPaginate(c, pg, res.length);
+    endPaginate(c, pg, res.length, total);
     const semester = semesterParam(c);
     const sections = await sectionsForCourses(c, rows.map((r) => [r.course_id, semester]), c.params.truthy('expand'));
     rows.forEach((r, i) => (res[i].sections = sections.get(key(r.course_id, semester)) ?? []));

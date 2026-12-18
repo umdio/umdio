@@ -44,7 +44,7 @@ function rubyToF(v: unknown): number {
 // "lat" into a float. These floats come from strings, not from Postgres, so
 // they aren't rounded to 15 digits.
 function routePathsV1(paths: string | null): JsonValue {
-  if (paths === null) throw new ServerError("NoMethodError: undefined method `map' for nil:NilClass");
+  if (paths === null) return [];
   const float = (v: unknown) => new RawJson(rubyFloatToS(rubyToF(v), false));
   const parsed = JSON.parse(paths) as Record<string, unknown>[][];
   return parsed.map((path) =>

@@ -10,7 +10,7 @@ import { App, Ctx, Halt, notFoundError, ServerError, json } from './app.ts';
 import { beginPaginate, endPaginate, fixSem, Page, renameParam, upperParam } from './helpers.ts';
 import { JsonValue, toJson } from './json.ts';
 import { intToS } from './models.ts';
-import { all, compareCollated as compareNames, parseQueryV0, parseSorting, SortKey, Where } from './sql.ts';
+import { all, compareCollated as compareNames, MALFORMED, parseQueryV0, parseSorting, SortKey, Where } from './sql.ts';
 
 interface ProfRow {
   professor_id: number;
@@ -21,7 +21,7 @@ interface ProfRow {
 function sortProfs(rows: ProfRow[], sort: SortKey[]): void {
   for (const k of sort) {
     if (k.col !== 'name' && k.col !== 'professor_id') {
-      throw new ServerError(`PG::UndefinedColumn: ERROR:  column "${k.col}" does not exist`);
+      throw new Halt(400, MALFORMED);
     }
   }
   rows.sort((a, b) => {
@@ -33,12 +33,12 @@ function sortProfs(rows: ProfRow[], sort: SortKey[]): void {
   });
 }
 
-// The page of professors matching `where`, sorted.
-async function findPage(c: Ctx, where: Where, sort: SortKey[], pg: Page): Promise<ProfRow[]> {
+// The page of professors matching `where`, sorted, and how many match.
+async function findPage(c: Ctx, where: Where, sort: SortKey[], pg: Page): Promise<[ProfRow[], number]> {
   const rows = await all<ProfRow>(c, where, `SELECT professor_id, name FROM professors WHERE ${where.sql()}`, where.binds);
   sortProfs(rows, sort);
   const start = pg.offset > BigInt(rows.length) ? rows.length : Number(pg.offset);
-  return rows.slice(start, start + pg.limit);
+  return [rows.slice(start, start + pg.limit), rows.length];
 }
 
 // Each professor's sections, as (course_id, semester), in section_id order.
@@ -125,20 +125,19 @@ export function registerProfessors(app: App): void {
   });
 
   app.get('/v1/professors', async (c) => {
-    const pg = await beginPaginate(c, 'professors');
+    const pg = beginPaginate(c);
     const sort = parseSorting(c, 'name');
     const where = parseQueryV0(c, 'professors', ['name']);
     const sections = parseQueryV0(c, 'sections', ['semester', 'course_id']);
 
-    if (where.empty && sections.empty) {
-      return json(await renderV1(c, await findPage(c, where, sort, pg)));
-    }
-    // With no section filter the Ruby matched professors against every
-    // section, so this keeps professors who have at least one.
-    withSections(where, sections);
-    const res = await renderV1(c, await findPage(c, where, sort, pg));
-    endPaginate(c, pg, res.length);
-    if (res.length === 0) {
+    // With no filters at all this lists every professor. With only a name
+    // filter it keeps the professors who taught at least one section.
+    const unfiltered = where.empty && sections.empty;
+    if (!unfiltered) withSections(where, sections);
+    const [page, total] = await findPage(c, where, sort, pg);
+    const res = await renderV1(c, page);
+    endPaginate(c, pg, res.length, total);
+    if (res.length === 0 && !unfiltered) {
       throw new Halt(404, notFoundError('There were no professors that matched your search.', 'https://beta.umd.io/#tag/professors'));
     }
     return json(res);
@@ -153,13 +152,14 @@ export function registerProfessors(app: App): void {
   });
 
   app.get('/v0/professors', async (c) => {
-    const pg = await beginPaginate(c, 'professors');
+    const pg = beginPaginate(c);
     const sort = parseSorting(c, 'name');
     const where = parseQueryV0(c, 'professors', ['name']);
     const sections = parseQueryV0(c, 'sections', ['semester', 'course_id', 'dept_id']);
     withSections(where, sections);
-    const res = await renderV0(c, await findPage(c, where, sort, pg));
-    endPaginate(c, pg, res.length);
+    const [page, total] = await findPage(c, where, sort, pg);
+    const res = await renderV0(c, page);
+    endPaginate(c, pg, res.length, total);
     if (res.length === 0) {
       throw new Halt(
         404,

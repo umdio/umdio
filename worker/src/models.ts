@@ -1,9 +1,10 @@
 // The to_v0/to_v1 methods of the Course, Section and Professor models, with
 // the associations loaded in batches rather than one query per row.
 
-import { Ctx, ServerError } from './app.ts';
+import { Ctx } from './app.ts';
 import { JsonValue, RawJson } from './json.ts';
 import { RUBY_SPACE, rubySplit } from './ruby.ts';
+import { batch } from './sql.ts';
 
 export interface CourseRow {
   course_id: string | null;
@@ -40,10 +41,8 @@ export function intToS(n: number | null): string {
   return n === null ? '' : String(n);
 }
 
-function genEdOrFail(row: CourseRow): string {
-  // gen_ed.gsub on nil raised NoMethodError.
-  if (row.gen_ed === null) throw new ServerError("NoMethodError: undefined method `gsub' for nil:NilClass");
-  return row.gen_ed.replace(RUBY_SPACE, '');
+function genEdText(row: CourseRow): string {
+  return (row.gen_ed ?? '').replace(RUBY_SPACE, '');
 }
 
 function courseBase(row: CourseRow, genEd: JsonValue): { [k: string]: JsonValue } {
@@ -63,7 +62,7 @@ function courseBase(row: CourseRow, genEd: JsonValue): { [k: string]: JsonValue 
 }
 
 export function courseV1(row: CourseRow): { [k: string]: JsonValue } {
-  const ge = rubySplit(genEdOrFail(row), 'or').map((s) =>
+  const ge = rubySplit(genEdText(row), 'or').map((s) =>
     rubySplit(s, ',').map((s2) => {
       const m = /^(.{4})\(iftakenwith(.*)\)$/m.exec(s2);
       return m ? `${m[1]}|${m[2]}` : s2;
@@ -73,7 +72,7 @@ export function courseV1(row: CourseRow): { [k: string]: JsonValue } {
 }
 
 export function courseV0(row: CourseRow): { [k: string]: JsonValue } {
-  return courseBase(row, rubySplit(genEdOrFail(row).replaceAll('iftakenwith', 'fkwh'), ','));
+  return courseBase(row, rubySplit(genEdText(row).replaceAll('iftakenwith', 'fkwh'), ','));
 }
 
 interface MeetingRow {
@@ -91,28 +90,20 @@ interface MeetingRow {
 export async function renderSections(c: Ctx, rows: SectionRow[]): Promise<JsonValue[]> {
   if (rows.length === 0) return [];
   const ids = JSON.stringify(rows.map((r) => r.section_id));
-  let meetingRows: MeetingRow[];
-  let profRows: { section_id: number; name: string | null }[];
-  try {
-    const [m, p] = await c.db.batch([
-      c.db
-        .prepare(
-          'SELECT section_key, days, room, building, classtype, start_time, end_time FROM meetings ' +
-            'WHERE section_key IN (SELECT value FROM json_each(?)) ORDER BY meeting_key',
-        )
-        .bind(ids),
-      c.db
-        .prepare(
-          'SELECT ps.section_id, p.name FROM professors_sections ps JOIN professors p ON p.professor_id = ps.professor_id ' +
-            'WHERE ps.section_id IN (SELECT value FROM json_each(?)) ORDER BY ps.section_id, ps.professor_id',
-        )
-        .bind(ids),
-    ]);
-    meetingRows = m.results as unknown as MeetingRow[];
-    profRows = p.results as unknown as { section_id: number; name: string | null }[];
-  } catch (e) {
-    throw new ServerError(e instanceof Error ? e.message : String(e));
-  }
+  const [m, p] = await batch(c, null, [
+    [
+      'SELECT section_key, days, room, building, classtype, start_time, end_time FROM meetings ' +
+        'WHERE section_key IN (SELECT value FROM json_each(?)) ORDER BY meeting_key',
+      [ids],
+    ],
+    [
+      'SELECT ps.section_id, p.name FROM professors_sections ps JOIN professors p ON p.professor_id = ps.professor_id ' +
+        'WHERE ps.section_id IN (SELECT value FROM json_each(?)) ORDER BY ps.section_id, ps.professor_id',
+      [ids],
+    ],
+  ]);
+  const meetingRows = m as MeetingRow[];
+  const profRows = p as { section_id: number; name: string | null }[];
 
   const meetings = new Map<number, JsonValue[]>();
   for (const m of meetingRows) {

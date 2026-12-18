@@ -1,6 +1,6 @@
 // map_controller.rb, majors_controller.rb and root_controller.rb.
 
-import { App, badUrlError, Ctx, Halt, json } from './app.ts';
+import { App, badUrlError, Ctx, Halt, json, NOT_FOUND } from './app.ts';
 import { RubyFloat, rubyFloatToS, toJson } from './json.ts';
 import { rubySplit } from './ruby.ts';
 import { all } from './sql.ts';
@@ -163,17 +163,12 @@ export function registerRoot(app: App): void {
   );
 
   app.get('/v1/spec.yaml', async (c) => {
-    c.headers.set('Access-Control-Allow-Origin', '*');
     c.contentType = 'application/yaml';
     return spec;
   });
 
   app.get('/*', async (c) => {
     c.status = 404;
-    return json({
-      error_code: 404,
-      message: "We couldn't find what you're looking for. Please see the docs for more information.",
-      docs: 'https://beta.umd.io/',
-    });
+    return NOT_FOUND;
   });
 }

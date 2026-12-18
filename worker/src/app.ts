@@ -2,7 +2,8 @@
 // before filters, then the first route that matches, in the order the Ruby
 // app registered them.
 
-import { escapeHtml, Params, parseQuery } from './ruby.ts';
+import { d1, Db } from './db.ts';
+import { Params, parseQuery } from './ruby.ts';
 import { JsonValue, toJson } from './json.ts';
 
 export interface Env {
@@ -17,13 +18,13 @@ export class Halt {
   ) {}
 }
 
-// An error the Ruby app hit as an exception (usually a Postgres error), which
-// it answered with a 500 and a plain-text backtrace.
+// A failure that isn't the client's fault. It's logged and answered with a
+// 500.
 export class ServerError extends Error {}
 
 export interface Ctx {
   env: Env;
-  db: D1Database;
+  db: Db;
   req: Request;
   // The path as sent, not decoded.
   path: string;
@@ -98,7 +99,7 @@ export class App {
     const qs = url.search.startsWith('?') ? url.search.slice(1) : '';
     const c: Ctx = {
       env,
-      db: env.DB,
+      db: d1(env.DB),
       req,
       path: rawPath,
       params: parseQuery(qs),
@@ -113,14 +114,18 @@ export class App {
     const method = req.method.toUpperCase();
     let body: string;
     try {
-      if (method !== 'GET' && method !== 'HEAD') return notFoundPage(c, method);
+      if (method !== 'GET' && method !== 'HEAD') throw new Halt(404, NOT_FOUND);
       body = await this.dispatch(c);
     } catch (e) {
       if (e instanceof Halt) {
         c.status = e.status;
         body = e.body;
       } else {
-        return serverError(e, req);
+        console.error(e);
+        c.status = 500;
+        c.cacheControl = 'no-store';
+        c.headers.clear();
+        body = toJson({ error_code: 500, message: 'Something went wrong on our end.' });
       }
     }
     return respond(c, method === 'HEAD' ? null : body);
@@ -149,7 +154,6 @@ function decodeParam(s: string): string {
   }
 }
 
-// nginx adds these to 2xx and 3xx responses.
 const CORS: [string, string][] = [
   ['Access-Control-Allow-Origin', '*'],
   ['Access-Control-Allow-Methods', 'GET'],
@@ -163,62 +167,15 @@ function respond(c: Ctx, body: string | null): Response {
   h.set('Cache-Control', c.cacheControl);
   for (const [k, v] of c.headers) h.append(k, v);
   h.set('X-Content-Type-Options', 'nosniff');
-  if (c.status >= 200 && c.status < 400) for (const [k, v] of CORS) h.append(k, v);
+  for (const [k, v] of CORS) if (!h.has(k)) h.set(k, v);
   return new Response(body, { status: c.status, headers: h });
 }
 
-// Sinatra's show_exceptions page: plain text for curl, HTML for anything
-// else. The Ruby backtrace isn't reproduced.
-function serverError(e: unknown, req: Request): Response {
-  const name = e instanceof ServerError ? 'Sequel::DatabaseError' : 'Error';
-  const msg = `${name}: ${e instanceof Error ? e.message : String(e)}`;
-  if ((req.headers.get('user-agent') ?? '').includes('curl')) {
-    return new Response(`${msg}\n`, { status: 500, headers: { 'Content-Type': 'text/plain' } });
-  }
-  const html = `<!DOCTYPE html>\n<html>\n<head><title>${escapeHtml(name)}</title></head>\n<body><h1>${escapeHtml(msg)}</h1></body>\n</html>\n`;
-  return new Response(html, { status: 500, headers: { 'Content-Type': 'text/html' } });
-}
-
-// Sinatra's development-mode 404 page, which the app returns for any method
-// other than GET and HEAD.
-function notFoundPage(c: Ctx, method: string): Response {
-  const body = `<!DOCTYPE html>
-<html>
-<head>
-  <style type="text/css">
-  body { text-align:center;font-family:helvetica,arial;font-size:22px;
-    color:#888;margin:20px}
-  #c {margin:0 auto;width:500px;text-align:left}
-  </style>
-</head>
-<body>
-  <h2>Sinatra doesn’t know this ditty.</h2>
-  <img src='${c.baseUrl}/__sinatra__/404.png'>
-  <div id="c">
-    Try this:
-    <pre># in server.rb
-class UMDIO
-  ${method.toLowerCase()} ${escapeHtml(`'${c.path}'`)} do
-    ${escapeHtml('"Hello World"')}
-  end
-end
-</pre>
-  </div>
-</body>
-</html>
-`;
-  return new Response(body, {
-    status: 404,
-    headers: {
-      'Content-Type': 'text/html;charset=utf-8',
-      'Cache-Control': c.cacheControl,
-      'X-Cascade': 'pass',
-      'X-XSS-Protection': '1; mode=block',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'SAMEORIGIN',
-    },
-  });
-}
+export const NOT_FOUND = toJson({
+  error_code: 404,
+  message: "We couldn't find what you're looking for. Please see the docs for more information.",
+  docs: 'https://beta.umd.io/',
+});
 
 export function json(v: JsonValue): string {
   return toJson(v);

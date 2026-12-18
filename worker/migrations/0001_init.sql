@@ -132,19 +132,3 @@ CREATE TABLE majors (
   college TEXT,
   url TEXT
 );
-
--- X-Total-Count on the paginated routes is the row count of the whole table
--- (courses, sections or professors), not of the filtered results. Counting
--- on each request would read every row, so the counts are kept here. Anything
--- that inserts or deletes rows in those tables runs this afterwards:
---
---   INSERT OR REPLACE INTO table_counts (name, n) VALUES
---     ('courses', (SELECT count(*) FROM courses)),
---     ('sections', (SELECT count(*) FROM sections)),
---     ('professors', (SELECT count(*) FROM professors));
-CREATE TABLE table_counts (
-  name TEXT PRIMARY KEY,
-  n INTEGER NOT NULL
-);
-
-INSERT INTO table_counts (name, n) VALUES ('courses', 0), ('sections', 0), ('professors', 0);

@@ -28,10 +28,6 @@ export class Params {
     const v = this.map.get(k);
     return v !== undefined && v !== null && v !== false;
   }
-  // request.params.map { |k, v| "#{k}=#{v}" }.join('&')
-  toLinkQuery(): string {
-    return [...this.map].map(([k, v]) => `${k}=${rubyToS(v)}`).join('&');
-  }
 }
 
 export function rubyToS(v: ParamValue | undefined): string {

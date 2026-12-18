@@ -1,10 +1,10 @@
 // The query-building parts of helpers.rb: filter parameters, comparison
 // operators and sorting, turned into SQLite.
 //
-// The Ruby app sent its SQL to Postgres, which raised on some inputs (an
-// unknown sort column, a non-integer semester) and the app answered 500. Those
-// checks run here when a query executes, so a 400 from parameter parsing still
-// wins over a 500, as it did when Sequel only ran the query at the end.
+// Postgres raised on some inputs (an unknown sort column, a non-integer
+// semester) and the Ruby app answered 500. Here those inputs are a 400
+// "Malformed parameters". The check runs when the query executes, so the
+// other 400s from parameter parsing keep their messages.
 
 import { Ctx, Halt, ServerError } from './app.ts';
 import { ParamValue, rubySplit, rubyToS } from './ruby.ts';
@@ -22,7 +22,7 @@ const COLUMNS: Record<Table, Record<string, ColKind>> = {
   },
   sections: {
     section_id: 'int', section_id_str: 'text', course_id: 'text', semester: 'int', number: 'text',
-    seats: 'text', open_seats: 'text', waitlist: 'text',
+    seats: 'text', open_seats: 'text', waitlist: 'text', dept_id: 'text',
   },
   meetings: {
     meeting_key: 'int', section_key: 'int', days: 'text', room: 'text', building: 'text', classtype: 'text',
@@ -31,10 +31,22 @@ const COLUMNS: Record<Table, Record<string, ColKind>> = {
   professors: { professor_id: 'int', name: 'text' },
 };
 
+// Columns that are computed from others. A section's department is the first
+// four characters of its course_id.
+const COMPUTED: Partial<Record<Table, Record<string, string>>> = {
+  sections: { dept_id: 'substr("course_id", 1, 4)' },
+};
+
+function columnSql(table: Table, col: string, prefix = ''): string {
+  const computed = COMPUTED[table]?.[col];
+  if (computed) return prefix ? computed.replace('"course_id"', `${prefix}"course_id"`) : computed;
+  return `${prefix}"${col.replaceAll('"', '""')}"`;
+}
+
 export const MALFORMED = toJson({ error_code: 400, message: 'Malformed parameters' });
 
-// A WHERE clause under construction. `error` holds the Postgres error the
-// Ruby app would have hit when running it.
+// A WHERE clause under construction. `error` describes the bad input, if
+// any, that makes the query invalid.
 export class Where {
   parts: string[] = [];
   binds: unknown[] = [];
@@ -114,12 +126,10 @@ function checkColumn(table: Table, col: string, where: Where): boolean {
   return false;
 }
 
-// "col op ?", or Sequel.~ of it for != (which makes it an equality test).
 function comparison(table: Table, col: string, delim: string, value: ParamValue, where: Where): void {
   if (!checkColumn(table, col, where)) return;
   const bound = castValue(table, col, value, where);
-  const cmp = `"${col}" ${delim} ?`;
-  where.add(delim.includes('!') ? `NOT (${cmp})` : cmp, bound);
+  where.add(`${columnSql(table, col)} ${delim} ?`, bound);
 }
 
 // Postgres LIKE is case sensitive and SQLite's isn't, so LIKE patterns become
@@ -148,8 +158,7 @@ function likeToGlob(pattern: string, where: Where): string {
 // parse_delim
 function parseDelim(d: string | undefined): string {
   const vals: Record<string, string> = { eq: '=', neq: '!=', lt: '<', gt: '>', leq: '<=', geq: '>=' };
-  if (d === undefined) throw new ServerError("NoMethodError: undefined method `to_sym' for nil:NilClass");
-  if (!Object.hasOwn(vals, d)) throw new Halt(400, MALFORMED);
+  if (d === undefined || !Object.hasOwn(vals, d)) throw new Halt(400, MALFORMED);
   return vals[d];
 }
 
@@ -244,7 +253,7 @@ export function parseSorting(c: Ctx, dflt: string): SortKey[] {
 // ORDER BY, with Postgres's NULL placement.
 export function orderBy(table: Table, sort: SortKey[], where: Where, prefix = ''): string {
   for (const k of sort) checkColumn(table, k.col, where);
-  return sort.map((k) => `${prefix}"${k.col.replaceAll('"', '""')}" ${k.desc ? 'DESC NULLS FIRST' : 'ASC NULLS LAST'}`).join(', ');
+  return sort.map((k) => `${columnSql(table, k.col, prefix)} ${k.desc ? 'DESC NULLS FIRST' : 'ASC NULLS LAST'}`).join(', ');
 }
 
 export function columnKind(table: Table, col: string): ColKind | undefined {
@@ -252,21 +261,37 @@ export function columnKind(table: Table, col: string): ColKind | undefined {
 }
 
 export async function all<T = Record<string, unknown>>(c: Ctx, where: Where | null, sql: string, binds: unknown[]): Promise<T[]> {
-  if (where?.error) throw new ServerError(where.error);
+  if (where?.error) throw new Halt(400, MALFORMED);
   try {
-    const r = await c.db.prepare(sql).bind(...binds).all<T>();
-    return r.results;
+    return await c.db.all<T>(sql, binds);
   } catch (e) {
-    throw new ServerError(e instanceof Error ? e.message : String(e));
+    throw new ServerError(`${e instanceof Error ? e.message : String(e)} in: ${sql}`);
   }
 }
 
 export async function first<T = Record<string, unknown>>(c: Ctx, sql: string, binds: unknown[]): Promise<T | null> {
+  return (await all<T>(c, null, sql, binds))[0] ?? null;
+}
+
+export async function batch(c: Ctx, where: Where | null, statements: [string, unknown[]][]): Promise<unknown[][]> {
+  if (where?.error) throw new Halt(400, MALFORMED);
   try {
-    return await c.db.prepare(sql).bind(...binds).first<T>();
+    return await c.db.batch(statements);
   } catch (e) {
-    throw new ServerError(e instanceof Error ? e.message : String(e));
+    throw new ServerError(`${e instanceof Error ? e.message : String(e)} in: ${statements.map(([q]) => q).join('; ')}`);
   }
+}
+
+// One page of a list and the number of rows matching its filter, for
+// X-Total-Count. `from` is the FROM and WHERE part both queries share.
+export async function pageAndCount<T>(
+  c: Ctx, where: Where, columns: string, from: string, rest: string, binds: unknown[],
+): Promise<[T[], number]> {
+  const [rows, count] = await batch(c, where, [
+    [`SELECT ${columns} ${from} ${rest}`, binds],
+    [`SELECT count(*) AS n ${from}`, binds],
+  ]);
+  return [rows as T[], (count as { n: number }[])[0].n];
 }
 
 // ORDER BY on a text column in Postgres 11 with the en_US.UTF-8 collation.
