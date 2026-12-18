@@ -10,7 +10,7 @@ name: scrape
 # and CLOUDFLARE_ACCOUNT_ID.
 #
 # The archive keeps each night's scrape under courses/daily/{semester}/ and the
-# scrape from the 1st of each month under courses/monthly/{semester}/, as
+# month's first successful scrape under courses/monthly/{semester}/, as
 # xz-compressed JSON. A lifecycle rule on the bucket deletes courses/daily/
 # objects after 30 days; the monthly ones are kept.
 
@@ -89,8 +89,14 @@ jobs:
             fi
             semester=$(basename "$f" .json.xz)
             npx --yes wrangler@4 r2 object put "$BUCKET/courses/daily/$semester/$date.json.xz" --file "$f" --content-type application/x-xz --remote
-            if [ "$(date -u +%d)" = 01 ]; then
-              npx --yes wrangler@4 r2 object put "$BUCKET/courses/monthly/$semester/${date%-*}.json.xz" --file "$f" --content-type application/x-xz --remote
+            # The month's first successful scrape is its monthly copy.
+            monthly="$BUCKET/courses/monthly/$semester/${date%-*}.json.xz"
+            if ! npx --yes wrangler@4 r2 object get "$monthly" --pipe --remote > /dev/null 2> get.err; then
+              if ! grep -q "The specified key does not exist" get.err; then
+                cat get.err
+                exit 1
+              fi
+              npx --yes wrangler@4 r2 object put "$monthly" --file "$f" --content-type application/x-xz --remote
             fi
           done
 
