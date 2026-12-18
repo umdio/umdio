@@ -68,7 +68,7 @@ interface Exempt {
 export function compare(c: Case, expected: Recorded, actual: Recorded, applyDifferences = true): Result {
   const diffs: Diff[] = [];
   const allowed = new Set<string>();
-  const differences = applyDifferences ? differencesFor(c.method ?? 'GET', c.path) : [];
+  const differences = applyDifferences ? differencesFor(c.method ?? 'GET', c.path, expected.status) : [];
 
   // What the Worker returns instead, where differences.ts says so. Later
   // entries override earlier ones.

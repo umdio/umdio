@@ -18,7 +18,7 @@ export interface Case {
   name: string;
   path: string;
   status: number;
-  method?: 'GET' | 'HEAD' | 'OPTIONS';
+  method?: 'GET' | 'HEAD' | 'OPTIONS' | 'POST';
   headers?: Record<string, string>;
   // 'shape' only checks that both bodies are JSON objects with the same
   // top-level keys. Used for routes that proxy the live Umo feed.
@@ -36,6 +36,7 @@ export const CASES: Case[] = [
   { name: 'root', path: '/', status: 200 },
   { name: 'root-head', path: '/', status: 200, method: 'HEAD' },
   { name: 'root-options', path: '/v1/courses', status: 404, method: 'OPTIONS' },
+  { name: 'root-post', path: '/v1/courses', status: 404, method: 'POST' },
   { name: 'root-cors-origin', path: '/v1/courses/semesters', status: 200, headers: { Origin: 'https://example.com' } },
   { name: 'v0-index', path: '/v0', status: 200 },
   { name: 'v1-index', path: '/v1', status: 200 },
