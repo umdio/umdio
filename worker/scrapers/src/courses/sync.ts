@@ -16,8 +16,6 @@ export interface Unit {
   kind: Kind;
   semester: number;
   stmts: Stmt[];
-  /** Inserts or deletes rows in courses, sections or professors, so table_counts needs refreshing. */
-  changesCounts: boolean;
 }
 
 interface CourseRow {
@@ -150,7 +148,6 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
       units.push({
         kind: 'course',
         semester,
-        changesCounts: true,
         stmts: [
           {
             sql: `INSERT INTO courses (course_id, semester, ${COURSE_FIELDS.join(', ')}) VALUES (?, ?, ${placeholders(COURSE_FIELDS.length)})`,
@@ -165,7 +162,6 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
       units.push({
         kind: 'course',
         semester,
-        changesCounts: false,
         stmts: [
           {
             sql: `UPDATE courses SET ${changed.map((f) => `${f} = ?`).join(', ')} WHERE course_id = ? AND semester = ?`,
@@ -230,7 +226,6 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
       units.push({
         kind: 'professor',
         semester,
-        changesCounts: true,
         stmts: [stmt('INSERT INTO professors (name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM professors WHERE name = ?)', name, name)],
       });
     }
@@ -247,7 +242,6 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
       units.push({
         kind: 'new-section',
         semester,
-        changesCounts: true,
         stmts: [
           {
             sql: `INSERT INTO sections (section_id_str, course_id, semester, ${SECTION_FIELDS.join(', ')}) VALUES (?, ?, ?, ${placeholders(SECTION_FIELDS.length)})`,
@@ -265,7 +259,6 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
       units.push({
         kind: 'section',
         semester,
-        changesCounts: false,
         stmts: [
           {
             sql: `UPDATE sections SET ${changed.map((f) => `${f} = ?`).join(', ')} WHERE section_id = ?`,
@@ -297,7 +290,7 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
       }
     }
     for (const name of wanted) if (!current.has(name)) details.push(linkStmt(ref, name));
-    if (details.length) units.push({ kind: 'section-details', semester, changesCounts: false, stmts: details });
+    if (details.length) units.push({ kind: 'section-details', semester, stmts: details });
   }
 
   // Deletes: sections, then courses, that Testudo no longer lists.
@@ -306,7 +299,6 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
     units.push({
       kind: 'delete',
       semester,
-      changesCounts: true,
       stmts: [
         stmt('DELETE FROM meetings WHERE section_key = ?', row.section_id),
         stmt('DELETE FROM professors_sections WHERE section_id = ?', row.section_id),
@@ -319,14 +311,9 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
     units.push({
       kind: 'delete',
       semester,
-      changesCounts: true,
       stmts: [stmt('DELETE FROM courses WHERE course_id = ? AND semester = ?', id, semester)],
     });
   }
 
   return units;
 }
-
-export const REFRESH_COUNTS = stmt(
-  `INSERT OR REPLACE INTO table_counts (name, n) VALUES ('courses', (SELECT count(*) FROM courses)), ('sections', (SELECT count(*) FROM sections)), ('professors', (SELECT count(*) FROM professors))`,
-);

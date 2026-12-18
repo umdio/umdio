@@ -1,5 +1,5 @@
 import type { Db, Stmt } from './db.ts';
-import { KINDS, REFRESH_COUNTS, type Unit } from './courses/sync.ts';
+import { KINDS, type Unit } from './courses/sync.ts';
 
 // Statements per D1 request. Units are never split across requests.
 const BATCH_SIZE = 100;
@@ -19,7 +19,6 @@ export async function applyUnits(db: Db, units: Unit[], budget: number, batchSiz
   const applied: Record<string, number> = {};
   const skipped: Record<string, number> = {};
   let rowsWritten = 0;
-  let refreshCounts = false;
   let batch: Stmt[] = [];
   let batchUnits: Unit[] = [];
   let done = 0;
@@ -29,7 +28,6 @@ export async function applyUnits(db: Db, units: Unit[], budget: number, batchSiz
     rowsWritten += await db.batch(batch);
     for (const u of batchUnits) {
       applied[u.kind] = (applied[u.kind] ?? 0) + 1;
-      if (u.changesCounts) refreshCounts = true;
     }
     done += batchUnits.length;
     console.log(`applied ${done}/${ordered.length} changes, ${rowsWritten} rows written`);
@@ -37,21 +35,15 @@ export async function applyUnits(db: Db, units: Unit[], budget: number, batchSiz
     batchUnits = [];
   };
 
-  try {
-    for (const unit of ordered) {
-      if (rowsWritten >= budget) {
-        skipped[unit.kind] = (skipped[unit.kind] ?? 0) + 1;
-        continue;
-      }
-      batch.push(...unit.stmts);
-      batchUnits.push(unit);
-      if (batch.length >= batchSize) await flush();
+  for (const unit of ordered) {
+    if (rowsWritten >= budget) {
+      skipped[unit.kind] = (skipped[unit.kind] ?? 0) + 1;
+      continue;
     }
-    await flush();
-  } finally {
-    // Also after a failed batch: the next run's diff won't include the
-    // inserts and deletes that did go through.
-    if (refreshCounts) rowsWritten += await db.batch([REFRESH_COUNTS]);
+    batch.push(...unit.stmts);
+    batchUnits.push(unit);
+    if (batch.length >= batchSize) await flush();
   }
+  await flush();
   return { rowsWritten, applied, skipped };
 }

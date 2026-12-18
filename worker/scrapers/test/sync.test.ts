@@ -93,7 +93,7 @@ async function state() {
          (SELECT group_concat(name, ', ') FROM (SELECT p.name FROM professors_sections ps JOIN professors p USING (professor_id) WHERE ps.section_id = s.section_id ORDER BY p.name)) AS instructors
        FROM sections s ORDER BY section_id_str`,
     ),
-    counts: await db.all('SELECT name, n FROM table_counts ORDER BY name'),
+    professors: await db.all('SELECT count(*) AS n FROM professors'),
     orphanMeetings: await db.all('SELECT count(*) AS n FROM meetings WHERE section_key NOT IN (SELECT section_id FROM sections)'),
   };
 }
@@ -136,12 +136,8 @@ describe('planSemester and applyUnits', () => {
         { section_id_str: 'CMSC132-0101', open_seats: '0', meetings: 'TuTh 1115', instructors: 'Larry Herman' },
         { section_id_str: 'CMSC216-0101', open_seats: '20', meetings: 'MW 1200', instructors: 'Fawzi Emad' },
       ],
-      counts: [
-        { name: 'courses', n: 3 },
-        // Professors who stop teaching stay; their history is in older semesters.
-        { name: 'professors', n: 4 },
-        { name: 'sections', n: 3 },
-      ],
+      // Professors who stop teaching stay; their history is in older semesters.
+      professors: [{ n: 4 }],
       orphanMeetings: [{ n: 0 }],
     });
   });
