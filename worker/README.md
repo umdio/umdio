@@ -26,6 +26,8 @@ The import needs `pg_restore`, reads the dump without changing it, and refuses t
 
 ## Deploying
 
+Merging a change to master deploys it, through `.github/workflows/deploy.yml`. To set up the database and the Worker from scratch:
+
 ```sh
 node scripts/import-dump.ts ~/path/to/umdio.dump umdio.db --create umdio
 turso db show umdio --url | npx wrangler secret put TURSO_DATABASE_URL
