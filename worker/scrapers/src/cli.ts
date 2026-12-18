@@ -4,7 +4,8 @@
 //
 // Writes to local D1 (the state `wrangler dev` uses) unless --remote is given.
 // --remote reads CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN and D1_DATABASE_ID.
-// --max-rows-written N stops writing once a run has written N rows.
+// --max-rows-written N stops writing once N rows have been written today
+//   (with --remote, counting earlier runs) or in this run (locally).
 // --archive-dir DIR also saves each semester's parsed scrape as DIR/{semester}.json.gz.
 
 import { parseArgs } from 'node:util';
@@ -12,7 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { applyUnits } from './apply.ts';
-import { localDb, remoteDb, type Db } from './db.ts';
+import { localDb, remoteDb, rowsWrittenToday, type Db } from './db.ts';
 import { planSemester, type Unit } from './courses/sync.ts';
 import { scrapeSemester } from './courses/scrape.ts';
 import { planMap } from './map.ts';
@@ -41,12 +42,39 @@ async function openDb(): Promise<Db> {
   return localDb(resolve(import.meta.dirname, '../../wrangler.toml'));
 }
 
+function maxRowsWritten(): number {
+  const v = values['max-rows-written'];
+  if (!/^\d+$/.test(v)) throw new Error(`--max-rows-written must be a whole number, got ${v}`);
+  return Number(v);
+}
+
+async function budget(): Promise<number> {
+  const max = maxRowsWritten();
+  if (!values.remote) return max;
+  const today = await rowsWrittenToday(env('CLOUDFLARE_ACCOUNT_ID'), env('D1_DATABASE_ID'), env('CLOUDFLARE_API_TOKEN'));
+  console.log(`${today} rows already written today`);
+  return Math.max(0, max - today);
+}
+
+/**
+ * A semester whose pages fail to load is left out, so it doesn't hold back the
+ * others; the run then exits with an error.
+ */
 async function courses(db: Db, args: string[]) {
   const semesters = args.length ? parseSemesterArgs(args) : currentAndNextSemesters();
   console.log(`scraping ${semesters.join(', ')}`);
   const units: Unit[] = [];
+  const failed: number[] = [];
   for (const semester of semesters) {
-    const { courses, sections } = await scrapeSemester(semester);
+    let scraped;
+    try {
+      scraped = await scrapeSemester(semester);
+    } catch (err) {
+      console.error(`${semester}: scrape failed, nothing will be written for it:`, err);
+      failed.push(semester);
+      continue;
+    }
+    const { courses, sections } = scraped;
     if (values['archive-dir']) archive(values['archive-dir'], semester, { courses, sections });
     const planned = await planSemester(db, semester, courses, sections);
     const byKind: Record<string, number> = {};
@@ -54,12 +82,13 @@ async function courses(db: Db, args: string[]) {
     console.log(`${semester}: changes`, byKind);
     units.push(...planned);
   }
-  const result = await applyUnits(db, units, Number(values['max-rows-written']));
+  const result = await applyUnits(db, units, await budget());
   console.log('applied', result.applied);
   if (Object.keys(result.skipped).length) {
     console.log('skipped at the write budget, left for the next run', result.skipped);
   }
   console.log(`${db.rowsRead} rows read, ${db.rowsWritten} rows written`);
+  if (failed.length) throw new Error(`scrape failed for ${failed.join(', ')}`);
 }
 
 /** Saves the parsed scrape as gzipped JSON, for the workflow to upload to the archive. */

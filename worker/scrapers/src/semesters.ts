@@ -11,9 +11,10 @@ export function currentAndNextSemesters(now = new Date()): number[] {
 
 /** "2026" expands to its four terms; "202701" is taken as is. */
 export function parseSemesterArgs(args: string[]): number[] {
-  return args.flatMap((a) => {
+  const semesters = args.flatMap((a) => {
     if (/^\d{6}$/.test(a)) return [Number(a)];
     if (/^\d{4}$/.test(a)) return ['01', '05', '08', '12'].map((t) => Number(a + t));
     throw new Error(`${a} is not a year or a semester like 202701`);
   });
+  return [...new Set(semesters)];
 }

@@ -37,17 +37,21 @@ export async function applyUnits(db: Db, units: Unit[], budget: number, batchSiz
     batchUnits = [];
   };
 
-  for (const unit of ordered) {
-    if (rowsWritten >= budget) {
-      skipped[unit.kind] = (skipped[unit.kind] ?? 0) + 1;
-      continue;
+  try {
+    for (const unit of ordered) {
+      if (rowsWritten >= budget) {
+        skipped[unit.kind] = (skipped[unit.kind] ?? 0) + 1;
+        continue;
+      }
+      batch.push(...unit.stmts);
+      batchUnits.push(unit);
+      if (batch.length >= batchSize) await flush();
     }
-    batch.push(...unit.stmts);
-    batchUnits.push(unit);
-    if (batch.length >= batchSize) await flush();
+    await flush();
+  } finally {
+    // Also after a failed batch: the next run's diff won't include the
+    // inserts and deletes that did go through.
+    if (refreshCounts) rowsWritten += await db.batch([REFRESH_COUNTS]);
   }
-  await flush();
-
-  if (refreshCounts) rowsWritten += await db.batch([REFRESH_COUNTS]);
   return { rowsWritten, applied, skipped };
 }

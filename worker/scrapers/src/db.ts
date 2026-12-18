@@ -93,17 +93,39 @@ export function remoteDb(accountId: string, databaseId: string, token: string): 
 
   async function post<T>(body: unknown): Promise<NonNullable<RestResult<T>['result']>> {
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      // The Cloudflare API allows 1,200 requests per 5 minutes and answers 429 past that.
-      if ((res.status === 429 || res.status >= 500) && attempt < 3) {
-        await new Promise((r) => setTimeout(r, 5000 * 2 ** attempt));
+      // A retried batch may have gone through the first time. Its inserts
+      // then fail on a unique constraint and the run stops; the next run's
+      // diff starts from what's there. Meetings have no unique key, so they
+      // could be inserted twice, and the next run's diff replaces them.
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        await sleep(5000 * 2 ** attempt);
         continue;
       }
-      const json = (await res.json()) as RestResult<T>;
+      // The Cloudflare API allows 1,200 requests per 5 minutes. Past that it
+      // answers 429 for the next 5 minutes.
+      if (res.status === 429 && attempt < 3) {
+        await sleep(Number(res.headers.get('retry-after')) * 1000 || 5 * 60_000);
+        continue;
+      }
+      if (res.status >= 500 && attempt < 3) {
+        await sleep(5000 * 2 ** attempt);
+        continue;
+      }
+      const text = await res.text();
+      let json: RestResult<T>;
+      try {
+        json = JSON.parse(text) as RestResult<T>;
+      } catch {
+        throw new Error(`D1 query failed (${res.status}): ${text.slice(0, 500)}`);
+      }
       if (!json.success || !json.result) {
         throw new Error(`D1 query failed (${res.status}): ${json.errors.map((e) => `${e.code} ${e.message}`).join('; ')}`);
       }
@@ -124,6 +146,40 @@ export function remoteDb(accountId: string, databaseId: string, token: string): 
     },
     async () => {},
   );
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Rows written to the database since 00:00 UTC, from D1's analytics. D1's
+ * daily limit counts every write that day, including other runs'.
+ */
+export async function rowsWrittenToday(accountId: string, databaseId: string, token: string): Promise<number> {
+  const today = new Date().toISOString().slice(0, 10);
+  const query = `query ($account: string!, $database: string!, $date: Date!) {
+    viewer { accounts(filter: { accountTag: $account }) {
+      d1AnalyticsAdaptiveGroups(limit: 10, filter: { date_geq: $date, date_leq: $date, databaseId: $database }) {
+        sum { rowsWritten }
+      }
+    } }
+  }`;
+  const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ query, variables: { account: accountId, database: databaseId, date: today } }),
+  });
+  const text = await res.text();
+  let json: { data?: { viewer: { accounts: { d1AnalyticsAdaptiveGroups: { sum: { rowsWritten: number } }[] }[] } }; errors?: { message: string }[] | null };
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`D1 analytics query failed (${res.status}): ${text.slice(0, 500)}`);
+  }
+  const account = json.data?.viewer.accounts[0];
+  if (json.errors?.length || !account) {
+    throw new Error(`D1 analytics query failed (${res.status}): ${json.errors?.map((e) => e.message).join('; ') ?? 'no account'}`);
+  }
+  return account.d1AnalyticsAdaptiveGroups.reduce((n, g) => n + g.sum.rowsWritten, 0);
 }
 
 /** Splits `items` so each chunk can be bound to a statement with `perItem` parameters per item. */

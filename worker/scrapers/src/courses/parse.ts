@@ -248,10 +248,12 @@ export function timeToSeconds(time: string): number {
   if (time.length === 2) time += toI(time) >= 12 ? 'pm' : 'am';
   // Ruby's DateTime.parse ignores an am/pm that runs into more text, which
   // matters for a few rows where several times got concatenated.
-  const m = /(\d{1,2}):(\d{2})\s*(?:(am|pm)(?![a-z\d]))?/i.exec(time);
+  // Without minutes, DateTime.parse takes "1pm" as a time but "1" as a day.
+  const m =
+    /(\d{1,2}):(\d{2})\s*(?:(am|pm)(?![a-z\d]))?/i.exec(time) ?? /(\d{1,2})()\s*(am|pm)(?![a-z\d])/i.exec(time);
   if (!m) return toI(time);
   let h = parseInt(m[1], 10);
-  const min = parseInt(m[2], 10);
+  const min = m[2] ? parseInt(m[2], 10) : 0;
   const ampm = m[3]?.toLowerCase();
   if (ampm === 'pm' && h < 12) h += 12;
   if (ampm === 'am' && h === 12) h = 0;

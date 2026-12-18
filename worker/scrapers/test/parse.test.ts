@@ -110,6 +110,10 @@ describe('timeToSeconds', () => {
     ['12:30am', 1800],
     ['5:30pm', 63000],
     ['', 0],
+    ['1pm', 46800],
+    // Ruby added am or pm to a bare two-digit hour.
+    ['12', 43200],
+    ['11', 39600],
     // A few stored rows have several times run together; Ruby's DateTime.parse
     // ignored the pm there.
     ['5:30pm5:30pm2:00pm', 19800],
