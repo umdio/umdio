@@ -23,3 +23,6 @@ mime.types
 .idea/
 .vscode/
 imports/
+
+# parity test recordings
+parity/snapshots/
