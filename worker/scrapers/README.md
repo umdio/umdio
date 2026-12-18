@@ -29,7 +29,7 @@ Testudo outage can't delete a semester.
 D1's free plan allows 100,000 rows written a day, counting every index entry,
 and when they run out every query fails until midnight UTC, including the
 API's. A quiet night writes a few thousand rows. The first scrape of a new
-semester writes about 95,000, so a run stops at 90,000 rows
+semester writes about 100,000, so a run stops at 90,000 rows
 (`--max-rows-written`) and the next night's run finishes the rest. Seat counts
 are written first and deletes last.
 
