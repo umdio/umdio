@@ -1,6 +1,7 @@
 // Compares a Worker response with a recorded droplet response.
 
 import type { Case } from './cases.ts';
+import { differencesFor } from './differences.ts';
 
 export interface Recorded {
   name: string;
@@ -15,6 +16,12 @@ export interface Recorded {
 export interface Diff {
   kind: 'status' | 'header' | 'body' | 'order' | 'bytes' | 'shape';
   detail: string;
+}
+
+export interface Result {
+  diffs: Diff[];
+  // IDs from differences.ts whose exemptions hid a value difference.
+  allowed: string[];
 }
 
 // Set per hop or by the server software, not by the app.
@@ -51,35 +58,45 @@ const SORTED_ROUTES = /^\/v[01]\/(courses|courses\/sections|courses\/semesters|c
 
 const MAX_DIFFS = 8;
 
-export function compare(c: Case, expected: Recorded, actual: Recorded): Diff[] {
+interface Exempt {
+  id: string;
+  pattern: RegExp;
+}
+
+export function compare(c: Case, expected: Recorded, actual: Recorded): Result {
   const diffs: Diff[] = [];
+  const allowed = new Set<string>();
+  const differences = differencesFor(c.path);
 
   if (expected.status !== actual.status) {
     diffs.push({ kind: 'status', detail: `expected ${expected.status}, got ${actual.status}` });
   }
 
-  compareHeaders(expected, actual, diffs);
+  const exemptHeaders = new Map<string, string>();
+  for (const d of differences) for (const h of d.headers ?? []) exemptHeaders.set(h, d.id);
+  compareHeaders(expected, actual, exemptHeaders, diffs, allowed);
 
   // The droplet returns a 500 when a query fails, with a Ruby backtrace as the
   // body. Only the status and headers are compared.
-  if (expected.status === 500 || c.method === 'HEAD') return diffs;
+  if (expected.status === 500 || c.method === 'HEAD') return { diffs, allowed: [...allowed] };
 
   if (c.compare === 'shape') {
-    compareShape(expected.body, actual.body, diffs);
-    return diffs;
+    compareTopLevelKeys(expected.body, actual.body, diffs);
+    return { diffs, allowed: [...allowed] };
   }
 
   const e = parseJson(expected.body);
   const a = parseJson(actual.body);
   if (e.ok && a.ok) {
+    const exempt: Exempt[] = differences.flatMap((d) => (d.json ?? []).map((p) => ({ id: d.id, pattern: jsonPathPattern(p) })));
     const bodyDiffs: Diff[] = [];
-    deepDiff(e.value, a.value, '$', bodyDiffs);
+    deepDiff(e.value, a.value, '$', { diffs: bodyDiffs, exempt, allowed });
     // These routes sort their results, so the top-level order has to match.
     if (SORTED_ROUTES.test(new URL(c.path, 'http://x').pathname)) {
       for (const d of bodyDiffs) if (d.kind === 'order' && d.detail.startsWith('$:')) d.kind = 'body';
     }
     diffs.push(...bodyDiffs);
-    if (bodyDiffs.length === 0 && expected.body !== actual.body) {
+    if (bodyDiffs.length === 0 && allowed.size === 0 && expected.body !== actual.body) {
       diffs.push({ kind: 'bytes', detail: `same JSON, different bytes at offset ${firstDifference(expected.body, actual.body)}: ${excerpt(expected.body, actual.body)}` });
     }
   } else {
@@ -93,28 +110,45 @@ export function compare(c: Case, expected: Recorded, actual: Recorded): Diff[] {
       diffs.push({ kind: 'body', detail: `text differs at offset ${firstDifference(want, have)}: ${excerpt(want, have)}` });
     }
   }
-  return diffs;
+  return { diffs, allowed: [...allowed] };
 }
 
-function compareHeaders(expected: Recorded, actual: Recorded, diffs: Diff[]) {
-  for (const [name, value] of Object.entries(expected.headers)) {
+function compareHeaders(
+  expected: Recorded,
+  actual: Recorded,
+  exemptHeaders: Map<string, string>,
+  diffs: Diff[],
+  allowed: Set<string>,
+) {
+  // The droplet sends `Link: ` with an empty value on a single page of
+  // results. Workers drop headers with empty values from the response, and a
+  // client can't tell an empty Link header from a missing one, so headers with
+  // empty values count as absent on both sides.
+  const want = present(expected.headers);
+  const have = present(actual.headers);
+  for (const [name, value] of Object.entries(want)) {
     if (IGNORED_HEADERS.has(name)) continue;
-    const got = actual.headers[name];
+    const got = have[name];
     if (got === undefined) {
       diffs.push({ kind: 'header', detail: `${name}: missing, expected ${JSON.stringify(value)}` });
       continue;
     }
-    const want = URL_HEADERS.has(name) ? normalizeOrigin(value, expected.base) : value;
-    const have = URL_HEADERS.has(name) ? normalizeOrigin(got, actual.base) : got;
-    if (want !== have) {
-      diffs.push({ kind: 'header', detail: `${name}: expected ${JSON.stringify(want)}, got ${JSON.stringify(have)}` });
+    const w = URL_HEADERS.has(name) ? normalizeOrigin(value, expected.base) : value;
+    const h = URL_HEADERS.has(name) ? normalizeOrigin(got, actual.base) : got;
+    if (w === h) continue;
+    const id = exemptHeaders.get(name);
+    if (id) allowed.add(id);
+    else diffs.push({ kind: 'header', detail: `${name}: expected ${JSON.stringify(w)}, got ${JSON.stringify(h)}` });
+  }
+  for (const name of Object.keys(have)) {
+    if (WATCHED_HEADERS.has(name) && !(name in want)) {
+      diffs.push({ kind: 'header', detail: `${name}: not sent by the droplet, got ${JSON.stringify(have[name])}` });
     }
   }
-  for (const name of Object.keys(actual.headers)) {
-    if (WATCHED_HEADERS.has(name) && !(name in expected.headers)) {
-      diffs.push({ kind: 'header', detail: `${name}: not sent by the droplet, got ${JSON.stringify(actual.headers[name])}` });
-    }
-  }
+}
+
+function present(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([, v]) => v.trim() !== ''));
 }
 
 // The droplet builds pagination URLs from the Host header, so each side's
@@ -128,7 +162,7 @@ function normalizeOrigin(value: string, base: string): string {
 // array depending on how many items there are, so deeper shapes aren't
 // stable either. Compare that both are JSON objects with the same top-level
 // keys.
-function compareShape(expectedBody: string, actualBody: string, diffs: Diff[]) {
+function compareTopLevelKeys(expectedBody: string, actualBody: string, diffs: Diff[]) {
   const e = parseJson(expectedBody);
   const a = parseJson(actualBody);
   if (!e.ok || !a.ok) {
@@ -141,8 +175,28 @@ function compareShape(expectedBody: string, actualBody: string, diffs: Diff[]) {
   }
 }
 
-function deepDiff(e: unknown, a: unknown, path: string, diffs: Diff[]) {
+// '$[*].sections' -> matches '$[0].sections', '$[12].sections', ...
+function jsonPathPattern(p: string): RegExp {
+  const escaped = p.replace(/[.$^()|+?{}\\]/g, '\\$&').replace(/\[\*\]/g, '\\[\\d+\\]');
+  return new RegExp('^' + escaped + '$');
+}
+
+interface DiffContext {
+  diffs: Diff[];
+  exempt: Exempt[];
+  allowed: Set<string>;
+}
+
+function deepDiff(e: unknown, a: unknown, path: string, ctx: DiffContext) {
+  const { diffs } = ctx;
   if (diffs.length >= MAX_DIFFS) return;
+  const exempt = ctx.exempt.find((x) => x.pattern.test(path));
+  if (exempt) {
+    const before = diffs.length;
+    shapeDiff(e, a, path, diffs);
+    if (diffs.length === before && unordered(e) !== unordered(a)) ctx.allowed.add(exempt.id);
+    return;
+  }
   if (typeOf(e) !== typeOf(a)) {
     diffs.push({ kind: 'body', detail: `${path}: expected ${short(e)}, got ${short(a)}` });
     return;
@@ -158,13 +212,13 @@ function deepDiff(e: unknown, a: unknown, path: string, diffs: Diff[]) {
       diffs.push({ kind: 'order', detail: `${path}: same items in a different order` });
       return;
     }
-    for (let i = 0; i < e.length; i++) deepDiff(e[i], a[i], `${path}[${i}]`, diffs);
+    for (let i = 0; i < e.length; i++) deepDiff(e[i], a[i], `${path}[${i}]`, ctx);
     return;
   }
   if (isObject(e) && isObject(a)) {
     for (const k of Object.keys(e)) {
       if (!(k in a)) diffs.push({ kind: 'body', detail: `${path}.${k}: missing` });
-      else deepDiff(e[k], a[k], `${path}.${k}`, diffs);
+      else deepDiff(e[k], a[k], `${path}.${k}`, ctx);
       if (diffs.length >= MAX_DIFFS) return;
     }
     for (const k of Object.keys(a)) {
@@ -173,6 +227,31 @@ function deepDiff(e: unknown, a: unknown, path: string, diffs: Diff[]) {
     return;
   }
   if (e !== a) diffs.push({ kind: 'body', detail: `${path}: expected ${short(e)}, got ${short(a)}` });
+}
+
+// Keys and value types only, for values listed in differences.ts. null
+// matches any type, since a field can be null in one row and set in another.
+// An empty list matches any list, since there is no item to check.
+function shapeDiff(e: unknown, a: unknown, path: string, diffs: Diff[]) {
+  if (diffs.length >= MAX_DIFFS || e === null || a === null) return;
+  if (typeOf(e) !== typeOf(a)) {
+    diffs.push({ kind: 'shape', detail: `${path}: expected a ${typeOf(e)}, got a ${typeOf(a)}` });
+    return;
+  }
+  if (Array.isArray(e) && Array.isArray(a)) {
+    if (e.length === 0) return;
+    for (let i = 0; i < a.length; i++) shapeDiff(e[0], a[i], `${path}[${i}]`, diffs);
+    return;
+  }
+  if (isObject(e) && isObject(a)) {
+    const ek = Object.keys(e).sort().join(',');
+    const ak = Object.keys(a).sort().join(',');
+    if (ek !== ak) {
+      diffs.push({ kind: 'shape', detail: `${path}: expected keys ${ek}, got ${ak}` });
+      return;
+    }
+    for (const k of Object.keys(e)) shapeDiff(e[k], a[k], `${path}.${k}`, diffs);
+  }
 }
 
 // Canonical form that ignores the order of every list, at any depth.

@@ -11,9 +11,8 @@
 // only when the droplet recording and the Worker's data come from the same
 // night.
 //
-// Some requests are left out because the droplet can't answer them: it loads
-// a whole table into Ruby and nginx gives up with a 502. They're listed in
-// README.md; don't add cases for them.
+// Where the Worker fixes a droplet bug on purpose, the values that change are
+// listed in differences.ts.
 
 export interface Case {
   name: string;
@@ -24,6 +23,10 @@ export interface Case {
   // 'shape' only checks that both bodies are JSON objects with the same
   // top-level keys. Used for routes that proxy the live Umo feed.
   compare?: 'exact' | 'shape';
+  // The droplet returns 502 for this request, because the app loads a whole
+  // table into Ruby to answer it. It is recorded from the local copy of the
+  // droplet, and run.ts never sends it to api.umd.io.
+  localOnly?: boolean;
 }
 
 const STABLE = '202308';
@@ -225,6 +228,14 @@ export const CASES: Case[] = [
   { name: 'v0-section-id-not-found', path: `/v0/courses/sections/CMSC131-9999?semester=${STABLE}`, status: 200 },
   { name: 'v0-section-id-bad', path: `/v0/courses/sections/CMSC131?semester=${STABLE}`, status: 400 },
   { name: 'v0-sections-malformed', path: '/v0/courses/sections?start_time&gt', status: 400 },
+  { name: 'v0-sections-by-course', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}`, status: 200, localOnly: true },
+  { name: 'v0-sections-by-course-paged', path: `/v0/courses/sections?course_id=MATH140&semester=${STABLE}&per_page=5&page=2`, status: 200, localOnly: true },
+  { name: 'v0-sections-by-section-id', path: `/v0/courses/sections?section_id=CMSC131-0101&semester=${STABLE}`, status: 200, localOnly: true },
+  { name: 'v0-sections-seats-key', path: `/v0/courses/sections?course_id=MATH140&semester=${STABLE}&seats>=28`, status: 200, localOnly: true },
+  { name: 'v0-sections-meeting-filter', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}&days=MWF`, status: 200, localOnly: true },
+  { name: 'v0-sections-meeting-dot-filter', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}&meetings.building=IRB`, status: 200, localOnly: true },
+  { name: 'v0-sections-none', path: `/v0/courses/sections?course_id=CMSC999&semester=${STABLE}`, status: 200, localOnly: true },
+  { name: 'v0-sections-default-semester', path: '/v0/courses/sections?course_id=CMSC131', status: 200, localOnly: true },
   { name: 'v0-semesters', path: '/v0/courses/semesters', status: 200 },
   { name: 'v0-departments', path: '/v0/courses/departments', status: 200 },
   { name: 'v0-list', path: `/v0/courses/list?semester=${STABLE}`, status: 200 },
@@ -241,6 +252,8 @@ export const CASES: Case[] = [
   { name: 'v1-professors-by-course-name', path: '/v1/professors?course_id=CMSC131&name=Nelson%20Padua-Perez', status: 200 },
   { name: 'v1-professors-by-semester-paged', path: '/v1/professors?semester=202608&per_page=100&page=1', status: 200 },
   { name: 'v1-professors-no-params', path: '/v1/professors', status: 200 },
+  { name: 'v1-professors-by-name', path: '/v1/professors?name=Nelson%20Padua-Perez', status: 200, localOnly: true },
+  { name: 'v1-professors-by-name-none', path: '/v1/professors?name=Nobody%20Here', status: 404, localOnly: true },
   { name: 'v1-professors-paged', path: '/v1/professors?per_page=100&page=2', status: 200 },
   { name: 'v1-professors-per-page-1', path: '/v1/professors?per_page=1', status: 200 },
   { name: 'v1-professors-sort-desc', path: '/v1/professors?course_id=CMSC131&sort=-name', status: 200 },

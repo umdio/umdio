@@ -1,10 +1,14 @@
 # Parity tests
 
-These tests check that the Cloudflare Worker answers like the droplet at
-api.umd.io. Each case in `cases.ts` is one request. `run.ts record` sends every
-case to one server and saves the responses. `run.ts compare` sends the same
-cases to another server and compares status, headers and body with the saved
-responses.
+These tests check that the Cloudflare Worker keeps the API contract of the
+droplet at api.umd.io. The contract is the status, the headers, and the keys
+and value types of each JSON body. The values must match too, except where the
+Worker fixes a droplet bug on purpose. `differences.ts` lists each of those
+fixes and the headers and JSON paths whose values it changes.
+
+Each case in `cases.ts` is one request. `run.ts record` sends every case to one
+server and saves the responses. `run.ts compare` sends the same cases to
+another server and compares them with the saved responses.
 
 ```sh
 node parity/run.ts record  --base https://api.umd.io   --out parity/snapshots/live
@@ -48,9 +52,16 @@ the clients do.
   send content-type, caching, pagination or CORS headers that the droplet
   doesn't send. The droplet builds the URLs in `Link`, `X-Next-Page` and
   `X-Prev-Page` from the Host header, so each server's own origin is replaced
-  with a placeholder before comparing.
+  with a placeholder before comparing. A header with an empty value counts as
+  missing: the droplet sends `Link: ` on a single page of results, and Workers
+  drop headers with empty values.
 - JSON bodies are compared as parsed JSON. If the JSON is equal but the bytes
   differ, the case fails with a `bytes` difference.
+- When an entry in `differences.ts` matches the case's path, the headers it
+  lists only have to be present, and the JSON paths it lists only have to have
+  the same keys and value types. A null matches any type, and an empty list
+  matches any list. `compare` prints the IDs of the entries that hid a
+  difference. `run.ts` stops if an entry matches no case.
 - Most lists in a response come from queries without ORDER BY, and Postgres can
   return their rows in a different order on the next request. A difference only
   in the order of such a list is printed but doesn't fail the case. The top
@@ -68,8 +79,10 @@ the clients do.
 
 Two kinds of request make the app load a whole table into Ruby, and nginx
 returns a 502 before the app finishes. The access logs show them failing this
-way. There is no droplet response to record for them, so there are no cases
-for them. Don't send them to the droplet.
+way. The Worker answers them, and the local copy has the memory to answer them
+too, so their cases are marked `localOnly` and recorded from the local copy.
+`run.ts` never sends them to api.umd.io, and `compare` skips them when the
+snapshot doesn't have them.
 
 - `/v0/courses/sections`, unless the query is malformed and gets a 400 first.
   Every other request loads all meetings.
