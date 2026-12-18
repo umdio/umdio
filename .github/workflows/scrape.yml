@@ -1,7 +1,7 @@
 name: scrape
 
-# Nightly courses scrape, at the time the droplet's cron ran it, a weekly bus
-# scrape, and any scraper by hand.
+# Nightly courses scrape, at the time the droplet's cron ran it, weekly bus and
+# majors scrapes, and any scraper by hand.
 #
 # Writes to the Turso database in the repository secrets TURSO_DATABASE_URL
 # and TURSO_AUTH_TOKEN; until they're set, the job does nothing. Setting the
@@ -19,7 +19,7 @@ on:
       scraper:
         description: Scraper to run
         type: choice
-        options: [courses, bus, map]
+        options: [courses, bus, majors, map]
         default: courses
       semesters:
         description: Semesters or years for courses, space-separated (default is the current and next semesters). For past terms Testudo no longer lists many sections, and the scrape deletes them.
@@ -39,7 +39,7 @@ jobs:
     env:
       TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
       TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-      SCRAPER: ${{ github.event.schedule == '0 2 * * 1' && 'bus' || github.event_name == 'schedule' && 'courses' || inputs.scraper }}
+      SCRAPER: ${{ github.event.schedule == '0 2 * * 1' && 'bus majors' || github.event_name == 'schedule' && 'courses' || inputs.scraper }}
     steps:
       - name: Check the database is configured
         id: configured
@@ -86,4 +86,4 @@ jobs:
 
       - name: Scrape ${{ env.SCRAPER }}
         if: steps.configured.outputs.yes && env.SCRAPER != 'courses'
-        run: npx tsx src/cli.ts "$SCRAPER"
+        run: for s in $SCRAPER; do npx tsx src/cli.ts "$s"; done

@@ -2,6 +2,7 @@
 //   tsx src/cli.ts courses [semester or year ...]   (default: current_and_next_semesters)
 //   tsx src/cli.ts map
 //   tsx src/cli.ts bus
+//   tsx src/cli.ts majors
 //
 // Writes to the database at TURSO_DATABASE_URL (libsql://, http:// or
 // file:), authenticating with TURSO_AUTH_TOKEN if it's set.
@@ -17,6 +18,7 @@ import { planSemester, type Unit } from './courses/sync.ts';
 import { scrapeSemester } from './courses/scrape.ts';
 import { planMap } from './map.ts';
 import { planBus } from './bus.ts';
+import { planMajors } from './majors.ts';
 import { currentAndNextSemesters, parseSemesterArgs } from './semesters.ts';
 
 const { values, positionals } = parseArgs({
@@ -88,7 +90,8 @@ try {
   if (command === 'courses') await courses(db, rest);
   else if (command === 'map') await write('map', await planMap(db));
   else if (command === 'bus') await write('bus', await planBus(db));
-  else throw new Error(`unknown command ${command ?? '(none)'}; expected courses, map or bus`);
+  else if (command === 'majors') await write('majors', await planMajors(db));
+  else throw new Error(`unknown command ${command ?? '(none)'}; expected courses, map, bus or majors`);
 } finally {
   db.close();
 }
