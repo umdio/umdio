@@ -1,0 +1,13 @@
+# The gem versions running on the droplet, read from the backtrace in a live
+# 500 response. Only the gems the API needs at runtime.
+source 'https://rubygems.org'
+
+gem 'pg', '1.2.3'
+gem 'puma', '4.3.7'
+gem 'rack', '2.2.3'
+gem 'rack-protection', '2.0.8.1'
+gem 'sequel', '5.43.0'
+gem 'sinatra', '2.0.8.1'
+gem 'sinatra-contrib', '2.0.8.1'
+gem 'sinatra-cross_origin', '~> 0.4.0'
+gem 'sinatra-param', '~> 1.6'
