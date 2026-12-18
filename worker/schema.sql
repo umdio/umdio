@@ -7,8 +7,8 @@
 -- Floats are stored at full precision. The Worker rounds them to 15
 -- significant digits on output, which is how Postgres 11 printed them.
 --
--- On the free plan every index entry counts as a row written, so each index
--- here is one that a handler's query plan needs.
+-- Each index adds writes to every load and scrape, so each index here is one
+-- that a handler's query plan needs.
 
 CREATE TABLE courses (
   pid INTEGER PRIMARY KEY,

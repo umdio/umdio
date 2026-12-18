@@ -5,13 +5,15 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit",
-    "migrate:local": "wrangler d1 migrations apply umdio --local"
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "wrangler": "^4.176.0"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0"
   }
 }

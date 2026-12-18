@@ -2,12 +2,8 @@ name = "umdio"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
-[[d1_databases]]
-binding = "DB"
-database_name = "umdio"
-# Replace with the real id once the Cloudflare account exists.
-database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "migrations"
+# TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are secrets (`wrangler secret put`).
+# For `wrangler dev`, set them in .dev.vars.
 
 [[rules]]
 type = "Text"

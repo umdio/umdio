@@ -2,13 +2,11 @@
 // before filters, then the first route that matches, in the order the Ruby
 // app registered them.
 
-import { d1, Db } from './db.ts';
+import { Db, DbEnv, turso } from './db.ts';
 import { Params, parseQuery } from './ruby.ts';
 import { JsonValue, toJson } from './json.ts';
 
-export interface Env {
-  DB: D1Database;
-}
+export type Env = DbEnv;
 
 // Sinatra's halt: stops the request with this status and body.
 export class Halt {
@@ -99,7 +97,7 @@ export class App {
     const qs = url.search.startsWith('?') ? url.search.slice(1) : '';
     const c: Ctx = {
       env,
-      db: d1(env.DB),
+      db: turso(env),
       req,
       path: rawPath,
       params: parseQuery(qs),
@@ -112,6 +110,13 @@ export class App {
     };
 
     const method = req.method.toUpperCase();
+    // CORS preflight. Browsers send one before a cross-origin GET with
+    // headers such as Cache-Control, and need a 2xx answer.
+    if (method === 'OPTIONS') {
+      c.status = 204;
+      c.headers.set('Access-Control-Max-Age', '86400');
+      return respond(c, null);
+    }
     let body: string;
     try {
       if (method !== 'GET' && method !== 'HEAD') throw new Halt(404, NOT_FOUND);
@@ -119,6 +124,9 @@ export class App {
     } catch (e) {
       if (e instanceof Halt) {
         c.status = e.status;
+        // Errors can stop being errors after the next scrape, such as a
+        // semester with no data yet, so clients shouldn't keep them.
+        c.cacheControl = 'no-store';
         body = e.body;
       } else {
         console.error(e);
