@@ -1,6 +1,7 @@
 // Usage:
 //   tsx src/cli.ts courses [semester or year ...]   (default: current_and_next_semesters)
 //   tsx src/cli.ts map
+//   tsx src/cli.ts bus
 //
 // Writes to the database at TURSO_DATABASE_URL (libsql://, http:// or
 // file:), authenticating with TURSO_AUTH_TOKEN if it's set.
@@ -11,10 +12,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { applyUnits } from './apply.ts';
-import { openDb, type Db } from './db.ts';
+import { openDb, type Db, type Stmt } from './db.ts';
 import { planSemester, type Unit } from './courses/sync.ts';
 import { scrapeSemester } from './courses/scrape.ts';
 import { planMap } from './map.ts';
+import { planBus } from './bus.ts';
 import { currentAndNextSemesters, parseSemesterArgs } from './semesters.ts';
 
 const { values, positionals } = parseArgs({
@@ -70,22 +72,23 @@ function archive(dir: string, semester: number, data: unknown) {
   console.log(`${semester}: archived to ${file}`);
 }
 
-async function map(db: Db) {
-  const stmts = await planMap(db);
+/** Writes a plan in one transaction, so readers never see a table half-replaced. */
+async function write(name: string, stmts: Stmt[]) {
   if (!stmts.length) {
-    console.log('buildings unchanged');
+    console.log(`${name} unchanged`);
     return;
   }
   const written = await db.batch(stmts);
-  console.log(`updated buildings: ${stmts.length} changes, ${written} rows written`);
+  console.log(`${name}: ${written} rows written`);
 }
 
 const [command, ...rest] = positionals;
 const db = openDb(env('TURSO_DATABASE_URL'), process.env.TURSO_AUTH_TOKEN || undefined);
 try {
   if (command === 'courses') await courses(db, rest);
-  else if (command === 'map') await map(db);
-  else throw new Error(`unknown command ${command ?? '(none)'}; expected courses or map`);
+  else if (command === 'map') await write('map', await planMap(db));
+  else if (command === 'bus') await write('bus', await planBus(db));
+  else throw new Error(`unknown command ${command ?? '(none)'}; expected courses, map or bus`);
 } finally {
   db.close();
 }

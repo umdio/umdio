@@ -1,21 +1,28 @@
 const RETRIES = 3;
 
-export async function fetchText(url: string): Promise<string> {
+export async function fetchText(url: string, init?: RequestInit): Promise<string> {
+  return new TextDecoder().decode(await fetchBytes(url, init));
+}
+
+export async function fetchBytes(url: string, init: RequestInit = {}): Promise<Uint8Array> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const res = await fetch(url, { headers: { 'user-agent': 'umdio-scraper (+https://github.com/umdio/umdio)' } });
+      const res = await fetch(url, {
+        ...init,
+        headers: { 'user-agent': 'umdio-scraper (+https://github.com/umdio/umdio)', ...init.headers },
+      });
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-      return await res.text();
+      return new Uint8Array(await res.arrayBuffer());
     } catch (err) {
-      if (attempt >= RETRIES) throw new Error(`GET ${url} failed: ${(err as Error).message}`);
-      console.warn(`GET ${url} failed (${(err as Error).message}), retrying`);
+      if (attempt >= RETRIES) throw new Error(`${init.method ?? 'GET'} ${url} failed: ${(err as Error).message}`);
+      console.warn(`${init.method ?? 'GET'} ${url} failed (${(err as Error).message}), retrying`);
       await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
     }
   }
 }
 
-export async function fetchJson<T>(url: string): Promise<T> {
-  return JSON.parse(await fetchText(url)) as T;
+export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  return JSON.parse(await fetchText(url, init)) as T;
 }
 
 /** Runs fn over items with at most `limit` in flight, preserving order. */
