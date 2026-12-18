@@ -8,6 +8,11 @@ name: scrape
 # variable ARCHIVE_BUCKET to an R2 bucket name also uploads each night's
 # parsed scrape there, which needs the secrets CLOUDFLARE_API_TOKEN (R2 write)
 # and CLOUDFLARE_ACCOUNT_ID.
+#
+# The archive keeps each night's scrape under courses/daily/{semester}/ and the
+# scrape from the 1st of each month under courses/monthly/{semester}/, as
+# xz-compressed JSON. A lifecycle rule on the bucket deletes courses/daily/
+# objects after 30 days; the monthly ones are kept.
 
 on:
   schedule:
@@ -72,16 +77,21 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           date=$(date -u +%F)
-          for f in archive/*.json.gz; do
-            # A semester is about 1 MB gzipped. Anything far bigger means the
-            # scrape went wrong, so it isn't uploaded.
+          for json in archive/*.json; do
+            xz -9 "$json"
+            f="$json.xz"
+            # A semester is about 550 KB compressed. Anything far bigger means
+            # the scrape went wrong, so it isn't uploaded.
             size=$(stat -c %s "$f")
-            if [ "$size" -gt 20000000 ]; then
+            if [ "$size" -gt 10000000 ]; then
               echo "::error::$f is $size bytes, not uploading"
               exit 1
             fi
-            semester=$(basename "$f" .json.gz)
-            npx --yes wrangler@4 r2 object put "$BUCKET/courses/$semester/$date.json.gz" --file "$f" --content-type application/json --content-encoding gzip --remote
+            semester=$(basename "$f" .json.xz)
+            npx --yes wrangler@4 r2 object put "$BUCKET/courses/daily/$semester/$date.json.xz" --file "$f" --content-type application/x-xz --remote
+            if [ "$(date -u +%d)" = 01 ]; then
+              npx --yes wrangler@4 r2 object put "$BUCKET/courses/monthly/$semester/${date%-*}.json.xz" --file "$f" --content-type application/x-xz --remote
+            fi
           done
 
       - name: Scrape ${{ env.SCRAPER }}

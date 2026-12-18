@@ -6,12 +6,11 @@
 //
 // Writes to the database at TURSO_DATABASE_URL (libsql://, http:// or
 // file:), authenticating with TURSO_AUTH_TOKEN if it's set.
-// --archive-dir DIR also saves each semester's parsed scrape as DIR/{semester}.json.gz.
+// --archive-dir DIR also saves each semester's parsed scrape as DIR/{semester}.json.
 
 import { parseArgs } from 'node:util';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
 import { applyUnits } from './apply.ts';
 import { openDb, type Db, type Stmt } from './db.ts';
 import { planSemester, type Unit } from './courses/sync.ts';
@@ -66,11 +65,11 @@ async function courses(db: Db, args: string[]) {
   if (failed.length) throw new Error(`scrape failed for ${failed.join(', ')}`);
 }
 
-/** Saves the parsed scrape as gzipped JSON, for the workflow to upload to the archive. */
+/** Saves the parsed scrape as JSON, for the workflow to compress and upload to the archive. */
 function archive(dir: string, semester: number, data: unknown) {
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${semester}.json.gz`);
-  writeFileSync(file, gzipSync(JSON.stringify(data)));
+  const file = join(dir, `${semester}.json`);
+  writeFileSync(file, JSON.stringify(data));
   console.log(`${semester}: archived to ${file}`);
 }
 
