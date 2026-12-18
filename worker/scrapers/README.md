@@ -1,0 +1,56 @@
+# Scrapers
+
+Scrape Testudo's schedule of classes, the umdio-data building list, the
+Shuttle-UM GTFS feed and the admissions site's majors into the Worker's
+database. `.github/workflows/scrape.yml` runs the courses scrape nightly at
+01:00 UTC, bus and majors on Mondays at 02:00 UTC, and any scraper by hand from
+the Actions tab.
+
+```sh
+npm install
+export TURSO_DATABASE_URL=file:local.db   # or turso dev's http://127.0.0.1:8080
+sqlite3 local.db < ../schema.sql
+npx tsx src/cli.ts courses            # current and next semesters
+npx tsx src/cli.ts courses 202701     # one semester; a year like 2026 means its four terms
+npx tsx src/cli.ts map
+npx tsx src/cli.ts bus
+npx tsx src/cli.ts majors
+npm test
+```
+
+Against Turso, `TURSO_DATABASE_URL` is the `libsql://` URL and
+`TURSO_AUTH_TOKEN` a token with write access; the Worker's token is
+read-only.
+
+## How the courses scrape writes
+
+Each run scrapes every course and section Testudo lists for a semester,
+compares them with what the database has, and writes only the differences:
+changed courses and seat counts get updated, a section whose meetings or
+instructors changed gets those replaced, and courses and sections Testudo no
+longer lists get deleted. Testudo drops many sections from past terms, so
+scraping an old semester deletes them. If any page of a semester fails to
+load, nothing is written for that semester, so a Testudo outage can't delete
+one.
+
+A quiet night writes nothing, and the first scrape of a new semester writes
+about 40,000 rows.
+
+## Bus
+
+Umo, which the Ruby scrapers read, stopped carrying Shuttle-UM in 2022. The
+routes, stops and schedules now come from the shuttle's GTFS feed listed in
+Transitland (`GTFS_URL` in `src/bus.ts`). Route ids are the same as before;
+stop ids are the feed's numbers. Schedules hold the services running in the
+coming seven days, which is why the scrape runs weekly. There's no public
+source for live arrivals and bus locations, so those endpoints aren't fed by
+this.
+
+## Majors
+
+The list moved to admissions.umd.edu, whose page fetches it from a GraphQL
+endpoint with a token embedded in the page's script; the scraper reads the
+token each run. The site lists each major once, where the old page listed
+specializations as separate majors.
+
+Bus, majors and map replace a table only when its rows changed.

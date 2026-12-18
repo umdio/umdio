@@ -1,0 +1,105 @@
+name: scrape
+
+# Nightly courses scrape, at the time the droplet's cron ran it, weekly bus and
+# majors scrapes, and any scraper by hand.
+#
+# Writes to the Turso database in the repository secrets TURSO_DATABASE_URL
+# and TURSO_AUTH_TOKEN; until they're set, the job does nothing. Setting the
+# variable ARCHIVE_BUCKET to an R2 bucket name also uploads each night's
+# parsed scrape there, which needs the secrets CLOUDFLARE_API_TOKEN (R2 write)
+# and CLOUDFLARE_ACCOUNT_ID.
+#
+# The archive keeps each night's scrape under courses/daily/{semester}/ and the
+# month's first successful scrape under courses/monthly/{semester}/, as
+# xz-compressed JSON. A lifecycle rule on the bucket deletes courses/daily/
+# objects after 30 days; the monthly ones are kept.
+
+on:
+  schedule:
+    - cron: '0 1 * * *'
+    # Bus schedules hold the coming week's service.
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      scraper:
+        description: Scraper to run
+        type: choice
+        options: [courses, bus, majors, map]
+        default: courses
+      semesters:
+        description: Semesters or years for courses, space-separated (default is the current and next semesters). For past terms Testudo no longer lists many sections, and the scrape deletes them.
+        required: false
+
+concurrency:
+  group: scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: worker/scrapers
+    env:
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+      SCRAPER: ${{ github.event.schedule == '0 2 * * 1' && 'bus majors' || github.event_name == 'schedule' && 'courses' || inputs.scraper }}
+    steps:
+      - name: Check the database is configured
+        id: configured
+        working-directory: .
+        run: |
+          if [ -n "$TURSO_DATABASE_URL" ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "TURSO_DATABASE_URL isn't set, skipping"; fi
+
+      - if: steps.configured.outputs.yes
+        uses: actions/checkout@v4
+      - if: steps.configured.outputs.yes
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/scrapers/package-lock.json
+      - if: steps.configured.outputs.yes
+        run: npm ci
+
+      - name: Scrape courses
+        if: steps.configured.outputs.yes && env.SCRAPER == 'courses'
+        env:
+          SEMESTERS: ${{ inputs.semesters }}
+        run: npx tsx src/cli.ts courses $SEMESTERS --archive-dir archive
+
+      - name: Archive the scrape to R2
+        if: steps.configured.outputs.yes && env.SCRAPER == 'courses' && vars.ARCHIVE_BUCKET != ''
+        env:
+          BUCKET: ${{ vars.ARCHIVE_BUCKET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          date=$(date -u +%F)
+          for json in archive/*.json; do
+            xz -9 "$json"
+            f="$json.xz"
+            # A semester is about 550 KB compressed. Anything far bigger means
+            # the scrape went wrong, so it isn't uploaded.
+            size=$(stat -c %s "$f")
+            if [ "$size" -gt 10000000 ]; then
+              echo "::error::$f is $size bytes, not uploading"
+              exit 1
+            fi
+            semester=$(basename "$f" .json.xz)
+            npx --yes wrangler@4 r2 object put "$BUCKET/courses/daily/$semester/$date.json.xz" --file "$f" --content-type application/x-xz --remote
+            # The month's first successful scrape is its monthly copy.
+            monthly="$BUCKET/courses/monthly/$semester/${date%-*}.json.xz"
+            if ! npx --yes wrangler@4 r2 object get "$monthly" --pipe --remote > /dev/null 2> get.err; then
+              if ! grep -q "The specified key does not exist" get.err; then
+                cat get.err
+                exit 1
+              fi
+              npx --yes wrangler@4 r2 object put "$monthly" --file "$f" --content-type application/x-xz --remote
+            fi
+          done
+
+      - name: Scrape ${{ env.SCRAPER }}
+        if: steps.configured.outputs.yes && env.SCRAPER != 'courses'
+        run: for s in $SCRAPER; do npx tsx src/cli.ts "$s"; done
