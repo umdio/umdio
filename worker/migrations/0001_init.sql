@@ -27,8 +27,11 @@ CREATE TABLE courses (
 );
 
 -- Every v1 and v0 courses request checks the semester exists, and the course
--- lists filter on semester and usually dept_id, ordered by course_id.
+-- lists filter on semester and usually dept_id, ordered by course_id. Without
+-- the second index a course list with no dept_id sorts the whole semester
+-- (about 10,000 rows) to return one page.
 CREATE INDEX courses_semester_dept_id_course_id ON courses (semester, dept_id, course_id);
+CREATE INDEX courses_semester_course_id ON courses (semester, course_id);
 
 -- section_id is the Postgres id. It's the default sort order of the section
 -- lists and the key that meetings and professors_sections point at.

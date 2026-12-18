@@ -97,13 +97,24 @@ async function renderV0(c: Ctx, profs: ProfRow[]): Promise<JsonValue[]> {
 
 // professors.professor_id IN (professors with a section matching `sections`),
 // which is how Sequel filters a many_to_many association by a dataset.
+// Keeps the professors who taught a section matching the section filters.
+// With section filters the subquery starts from the sections index; without
+// them it checks each candidate professor's own sections, which keeps a
+// lookup by name from joining every section.
 function withSections(where: Where, sections: Where): void {
+  if (sections.error) where.fail(sections.error);
+  if (sections.empty) {
+    where.add(
+      'EXISTS (SELECT 1 FROM professors_sections ps JOIN sections ON sections.section_id = ps.section_id ' +
+        'WHERE ps.professor_id = professors.professor_id)',
+    );
+    return;
+  }
   where.add(
     'professor_id IN (SELECT ps.professor_id FROM sections JOIN professors_sections ps ON ps.section_id = sections.section_id ' +
       `WHERE ${sections.sql()})`,
     ...sections.binds,
   );
-  if (sections.error) where.fail(sections.error);
 }
 
 export function registerProfessors(app: App): void {

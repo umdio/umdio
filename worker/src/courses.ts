@@ -18,10 +18,12 @@ const MEETING_PARAMS = ['days', 'room', 'building', 'classtype', 'start_time', '
 
 // Section.where(semester: semester, ...) with the semester parameter as the
 // Ruby passed it, which Postgres cast to an integer or rejected.
-function semesterWhere(semester: string, where: Where): void {
+// `column` lets a caller write `+semester` to keep SQLite from using an
+// index on semester.
+function semesterWhere(semester: string, where: Where, column = 'semester'): void {
   const n = pgInt(semester);
   if (n === null) where.fail(`PG::InvalidTextRepresentation: ERROR:  invalid input syntax for integer: "${semester}"`);
-  where.add('semester = ?', n);
+  where.add(`${column} = ?`, n);
 }
 
 function semesterParam(c: Ctx): string {
@@ -38,7 +40,9 @@ function validateCourseIds(ids: string[]): void {
 // find_sections. Postgres returned these in index order, by section_id_str.
 async function findSections(c: Ctx, semester: string, sectionIds: string[]): Promise<SectionRow[]> {
   const where = new Where();
-  semesterWhere(semester, where);
+  // Without the +, SQLite scans the whole semester through sections_semester
+  // instead of looking up each id in the unique index.
+  semesterWhere(semester, where, '+semester');
   where.add('section_id_str IN (SELECT value FROM json_each(?))', JSON.stringify(sectionIds));
   return all<SectionRow>(
     c, where,
