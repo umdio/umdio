@@ -1,0 +1,11 @@
+name = "umdio"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are secrets (`wrangler secret put`).
+# For `wrangler dev`, set them in .dev.vars.
+
+[[rules]]
+type = "Text"
+globs = ["**/*.yaml"]
+fallthrough = true
