@@ -60,8 +60,8 @@ export function compare(c: Case, expected: Recorded, actual: Recorded): Diff[] {
 
   compareHeaders(expected, actual, diffs);
 
-  // A 500 is a SQL error surfacing; the droplet's body is a Ruby backtrace
-  // nobody can match. Status and Content-Type are enough.
+  // The droplet returns a 500 when a query fails, with a Ruby backtrace as the
+  // body. Only the status and headers are compared.
   if (expected.status === 500 || c.method === 'HEAD') return diffs;
 
   if (c.compare === 'shape') {

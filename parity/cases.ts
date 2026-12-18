@@ -1,14 +1,15 @@
 // Parity cases: each one is requested from the droplet and from the Worker,
 // and the responses are compared.
 //
-// `status` is what the droplet returns. `record` fails a case whose droplet
-// status differs, so a case that stops exercising its path gets noticed.
+// `status` is what the droplet returns. `record` reports a case whose droplet
+// status differs, so a case that no longer reaches the code it was written
+// for gets noticed.
 //
-// Semester 202308 is used where the data has to stay put: the nightly scrape
-// only touches the current and next semesters. The cases copied from real
-// client traffic use the semesters those clients send (202608, 202612,
-// 202701), so they match only when the droplet snapshot and the Worker's data
-// come from the same night.
+// Most cases use semester 202308, because the nightly scrape only rewrites
+// the current and next semesters. The cases copied from the access logs use
+// the semesters those clients send (202608, 202612, 202701), so they match
+// only when the droplet recording and the Worker's data come from the same
+// night.
 //
 // Some requests are left out because the droplet can't answer them: it loads
 // a whole table into Ruby and nginx gives up with a 502. They're listed in
