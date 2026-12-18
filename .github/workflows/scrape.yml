@@ -27,7 +27,7 @@ on:
         options: [courses, bus, majors, map]
         default: courses
       semesters:
-        description: Semesters or years for courses, space-separated (default is the current and next semesters). For past terms Testudo no longer lists many sections, and the scrape deletes them.
+        description: Semesters or years for courses, space-separated (default is the current and next semesters).
         required: false
 
 concurrency:

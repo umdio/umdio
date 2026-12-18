@@ -8,8 +8,7 @@ const SECTIONS_PER_REQUEST = 200;
 
 /**
  * Scrapes every course and section Testudo lists for a semester. Throws
- * rather than returning a partial semester, since the sync deletes whatever
- * the scrape doesn't contain.
+ * rather than returning a partial semester.
  */
 export async function scrapeSemester(semester: number): Promise<{ courses: Course[]; sections: Section[] }> {
   const depts = parseDepartmentList(await fetchText(`${SOC}/${semester}`));

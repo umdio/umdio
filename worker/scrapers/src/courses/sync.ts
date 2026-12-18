@@ -7,7 +7,7 @@ import type { Course, Meeting, Section } from './parse.ts';
 
 // Units are applied in this order. Professors go first because new sections'
 // instructor links look them up by name.
-export const KINDS = ['professor', 'course', 'section', 'new-section', 'section-details', 'delete'] as const;
+export const KINDS = ['professor', 'course', 'section', 'new-section', 'section-details'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** Statements that belong together, such as a new section with its meetings and instructor links. */
@@ -117,9 +117,8 @@ const sameMeetings = (a: MeetingRow[], b: Meeting[]) =>
   a.length === b.length && a.every((row, i) => MEETING_FIELDS.every((f) => row[f] === b[i][f]));
 
 /**
- * Plans the writes for one semester. `courses` and `sections` must be a
- * complete scrape of the semester: anything in the database that isn't in them gets
- * deleted.
+ * Plans the writes for one semester. Courses and
+ * sections that are in the database but not in the scrape are left alone.
  */
 export async function planSemester(db: Db, semester: number, courses: Course[], sections: Section[]): Promise<Unit[]> {
   const units: Unit[] = [];
@@ -290,28 +289,6 @@ export async function planSemester(db: Db, semester: number, courses: Course[], 
     }
     for (const name of wanted) if (!current.has(name)) details.push(linkStmt(ref, name));
     if (details.length) units.push({ kind: 'section-details', semester, stmts: details });
-  }
-
-  // Deletes: sections, then courses, that Testudo no longer lists.
-  for (const [key, row] of existingSections) {
-    if (scrapedSections.has(key)) continue;
-    units.push({
-      kind: 'delete',
-      semester,
-      stmts: [
-        stmt('DELETE FROM meetings WHERE section_key = ?', row.section_id),
-        stmt('DELETE FROM professors_sections WHERE section_id = ?', row.section_id),
-        stmt('DELETE FROM sections WHERE section_id = ?', row.section_id),
-      ],
-    });
-  }
-  for (const id of existingCourses.keys()) {
-    if (scrapedCourses.has(id)) continue;
-    units.push({
-      kind: 'delete',
-      semester,
-      stmts: [stmt('DELETE FROM courses WHERE course_id = ? AND semester = ?', id, semester)],
-    });
   }
 
   return units;

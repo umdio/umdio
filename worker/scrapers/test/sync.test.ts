@@ -119,7 +119,7 @@ const after = {
 };
 
 describe('planSemester and applyUnits', () => {
-  it('makes the database match the scrape', async () => {
+  it('applies changes and keeps courses and sections the scrape no longer lists', async () => {
     await sync(before.courses, before.sections);
     await sync(after.courses, after.sections);
 
@@ -128,9 +128,11 @@ describe('planSemester and applyUnits', () => {
         { course_id: 'CMSC131', name: 'Object-Oriented Programming I' },
         { course_id: 'CMSC132', name: 'Object-Oriented Programming II' },
         { course_id: 'CMSC216', name: 'Introduction to Computer Systems' },
+        { course_id: 'CMSC999', name: 'Cancelled' },
       ],
       sections: [
         { section_id_str: 'CMSC131-0101', open_seats: '7', meetings: 'MWF 0324, TuTh 2118', instructors: 'Fawzi Emad, Nora Burkhauser' },
+        { section_id_str: 'CMSC131-0102', open_seats: '5', meetings: 'MWF 0324', instructors: 'Nora Burkhauser' },
         { section_id_str: 'CMSC132-0101', open_seats: '0', meetings: 'TuTh 1115', instructors: 'Larry Herman' },
         { section_id_str: 'CMSC216-0101', open_seats: '20', meetings: 'MW 1200', instructors: 'Fawzi Emad' },
       ],
