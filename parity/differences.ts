@@ -1,10 +1,12 @@
 // The places where the Worker answers differently from the droplet on
-// purpose: droplet bugs that the Worker fixes. Every response still has to
-// match the droplet's status, headers, JSON keys and value types. Values are
-// compared everywhere except at the places listed here.
+// purpose: droplet bugs that the Worker fixes, and a few known differences
+// that come from the move off Postgres. Every response still has to match the
+// droplet's status, headers, JSON keys and value types. Values are compared
+// everywhere except at the places listed here.
 //
-// Add an entry here when the Worker fixes another droplet bug, so the next
-// maintainers can see every way the new API differs from the old one.
+// Add an entry here when the Worker fixes another droplet bug or knowingly
+// answers differently, so the next maintainers can see every way the new API
+// differs from the old one.
 
 export interface Difference {
   id: string;
@@ -234,6 +236,15 @@ export const DIFFERENCES: Difference[] = [
     description:
       'On the droplet, a course with a null gen_ed or a bus route with null paths gives a 500. The Worker renders ' +
       'them as []. No row in the current data has either.',
+  },
+  {
+    id: 'text-sort-collation',
+    description:
+      'A known difference, not a fix. Postgres on the droplet sorts text in en_US order, which ignores case, spaces ' +
+      "and punctuation. The Worker sorts text columns such as name with SQLite's NOCASE collation, which ignores case " +
+      'only, so values that differ in spaces or punctuation ("African-American" and "African Civilization") can come ' +
+      'out in the other order. course_id, section_id and dept_id hold only uppercase letters and digits, and sort ' +
+      'the same on both. No case sorts on a value where the two orders differ.',
   },
 ];
 
