@@ -250,10 +250,21 @@ export function parseSorting(c: Ctx, dflt: string): SortKey[] {
   });
 }
 
-// ORDER BY, with Postgres's NULL placement.
+// Text columns that hold only uppercase ids. Sorting them without NOCASE
+// gives the same order and lets SQLite use the courses (semester, course_id)
+// index for the default sort.
+const UPPERCASE_IDS = new Set(['course_id', 'dept_id', 'section_id_str']);
+
+// ORDER BY, with Postgres's NULL placement. Postgres sorted text in en_US
+// order, which ignores case and punctuation; NOCASE gets the case part.
 export function orderBy(table: Table, sort: SortKey[], where: Where, prefix = ''): string {
   for (const k of sort) checkColumn(table, k.col, where);
-  return sort.map((k) => `${columnSql(table, k.col, prefix)} ${k.desc ? 'DESC NULLS FIRST' : 'ASC NULLS LAST'}`).join(', ');
+  return sort
+    .map((k) => {
+      const nocase = COLUMNS[table][k.col] === 'text' && !UPPERCASE_IDS.has(k.col) ? ' COLLATE NOCASE' : '';
+      return `${columnSql(table, k.col, prefix)}${nocase} ${k.desc ? 'DESC NULLS FIRST' : 'ASC NULLS LAST'}`;
+    })
+    .join(', ');
 }
 
 export function columnKind(table: Table, col: string): ColKind | undefined {

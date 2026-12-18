@@ -124,14 +124,10 @@ export class App {
     } catch (e) {
       if (e instanceof Halt) {
         c.status = e.status;
-        // Errors can stop being errors after the next scrape, such as a
-        // semester with no data yet, so clients shouldn't keep them.
-        c.cacheControl = 'no-store';
         body = e.body;
       } else {
         console.error(e);
         c.status = 500;
-        c.cacheControl = 'no-store';
         c.headers.clear();
         body = toJson({ error_code: 500, message: 'Something went wrong on our end.' });
       }
@@ -171,8 +167,10 @@ const CORS: [string, string][] = [
 
 function respond(c: Ctx, body: string | null): Response {
   const h = new Headers();
-  h.set('Content-Type', c.contentType);
-  h.set('Cache-Control', c.cacheControl);
+  if (c.status !== 204) h.set('Content-Type', c.contentType);
+  // Errors can stop being errors after the next scrape, such as a semester
+  // with no data yet, so clients shouldn't keep them.
+  h.set('Cache-Control', c.status >= 400 ? 'no-store' : c.cacheControl);
   for (const [k, v] of c.headers) h.append(k, v);
   h.set('X-Content-Type-Options', 'nosniff');
   for (const [k, v] of CORS) if (!h.has(k)) h.set(k, v);
