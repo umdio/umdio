@@ -244,7 +244,9 @@ export function parseSorting(c: Ctx, dflt: string): SortKey[] {
   if (!c.params.truthy('sort')) c.params.set('sort', dflt);
   const sort = rubyToS(c.params.get('sort'));
   if (sort === '') return [{ col: 'pid', desc: false }];
-  return rubySplit(sort, ',').map((s) => {
+  // "sort=," names no columns, so it gets the default order.
+  const names = rubySplit(sort, ',');
+  return (names.length ? names : [dflt]).map((s) => {
     if (s[0] === '+' || s[0] === '-') return { col: s.slice(1), desc: s[0] === '-' };
     return { col: s, desc: false };
   });

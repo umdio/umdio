@@ -2,7 +2,7 @@
 // SQLite SQL with positional `?` parameters through this interface, so moving
 // to another SQLite host means writing another implementation of Db.
 
-import { Client, createClient, InValue, ResultSet } from '@libsql/client/web';
+import { createClient, InValue, ResultSet } from '@libsql/client/web';
 
 export interface Db {
   all<T>(sql: string, binds: unknown[]): Promise<T[]>;
@@ -20,17 +20,11 @@ function objects<T>(rs: ResultSet): T[] {
   return rs.rows.map((row) => Object.fromEntries(rs.columns.map((col, i) => [col, row[i]])) as T);
 }
 
-// One HTTP client per isolate, reused across requests.
-let cached: { url: string; client: Client } | undefined;
-
+// Makes a client for one request. Requests can't share one: the client runs 20
+// queries at a time and queues the rest, and Workers cancels a request that
+// waits on another request's work.
 export function turso(env: DbEnv): Db {
-  if (cached?.url !== env.TURSO_DATABASE_URL) {
-    cached = {
-      url: env.TURSO_DATABASE_URL,
-      client: createClient({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN }),
-    };
-  }
-  const client = cached.client;
+  const client = createClient({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN });
   return {
     async all<T>(sql: string, binds: unknown[]): Promise<T[]> {
       return objects<T>(await client.execute({ sql, args: binds as InValue[] }));
