@@ -26,12 +26,11 @@ read-only.
 
 Each run scrapes every course and section Testudo lists for a semester,
 compares them with what the database has, and writes only the differences:
-changed courses and seat counts get updated, a section whose meetings or
-instructors changed gets those replaced, and courses and sections Testudo no
-longer lists get deleted. Testudo drops many sections from past terms, so
-scraping an old semester deletes them. If any page of a semester fails to
-load, nothing is written for that semester, so a Testudo outage can't delete
-one.
+changed courses and seat counts get updated, and a section whose meetings or
+instructors changed gets those replaced. Courses and sections Testudo no
+longer lists are kept, as the Ruby scraper kept them: Testudo drops many from
+a term once it's under way or over, and the API serves past terms. If any page
+of a semester fails to load, nothing is written for that semester.
 
 A quiet night writes nothing, and the first scrape of a new semester writes
 about 40,000 rows.
