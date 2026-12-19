@@ -45,7 +45,7 @@ export function majorRows(programs: Program[]): Record<string, Value>[] {
     .map((p) => {
       const name = and(p.title);
       // "College of Arts & Humanities (ARHU)" -> "College of Arts and Humanities"
-      let college: string | null = p.colleges.map((c) => and(c.title).replace(/\s*\([A-Z]+\)$/, '')).join('; ') || null;
+      let college = p.colleges.map((c) => and(c.title).replace(/\s*\([A-Z]+\)$/, '')).join('; ');
       if (college && p.availabilityKey && p.availabilityKey !== 'all' && p.availability) {
         college += ` (${p.availability} location only)`;
       }
