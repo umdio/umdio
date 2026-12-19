@@ -1,7 +1,7 @@
 name: scrape
 
-# Nightly courses scrape, at the time the droplet's cron ran it, weekly bus and
-# majors scrapes, and any scraper by hand.
+# Nightly courses scrape, weekly bus and majors scrapes, and any scraper by
+# hand.
 #
 # Writes to the Turso database in the repository secrets TURSO_DATABASE_URL
 # and TURSO_AUTH_TOKEN; until they're set, the job does nothing. Setting the
@@ -15,10 +15,11 @@ name: scrape
 # objects after 30 days; the monthly ones are kept.
 
 on:
+  # Not on the hour: GitHub can delay or drop jobs scheduled then.
   schedule:
-    - cron: '0 1 * * *'
+    - cron: '17 1 * * *'
     # Bus schedules hold the coming week's service.
-    - cron: '0 2 * * 1'
+    - cron: '17 2 * * 1'
   workflow_dispatch:
     inputs:
       scraper:
@@ -44,7 +45,7 @@ jobs:
     env:
       TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
       TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-      SCRAPER: ${{ github.event.schedule == '0 2 * * 1' && 'bus majors' || github.event_name == 'schedule' && 'courses' || inputs.scraper }}
+      SCRAPER: ${{ github.event.schedule == '17 2 * * 1' && 'bus majors' || github.event_name == 'schedule' && 'courses' || inputs.scraper }}
     steps:
       - name: Check the database is configured
         id: configured
