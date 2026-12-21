@@ -3,7 +3,7 @@
 Scrape Testudo's schedule of classes, the umdio-data building list, the
 Shuttle-UM GTFS feed and the admissions site's majors into the Worker's
 database. `.github/workflows/scrape.yml` runs the courses scrape nightly at
-01:00 UTC, bus and majors on Mondays at 02:00 UTC, and any scraper by hand from
+01:17 UTC, bus and majors on Mondays at 02:17 UTC, and any scraper by hand from
 the Actions tab.
 
 ```sh

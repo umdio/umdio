@@ -32,7 +32,7 @@ describe('majorRows', () => {
     ]);
   });
 
-  it('notes majors offered at one location, and has no college when none is listed', () => {
+  it('notes majors offered at one location, and gives an empty college when none is listed', () => {
     const [shadyGrove, studio] = majorRows([
       program({
         title: 'Mechatronics Engineering',
@@ -43,6 +43,6 @@ describe('majorRows', () => {
       program({ title: 'Studio Art' }),
     ]);
     expect(shadyGrove.college).toBe('A. James Clark School of Engineering (Shady Grove location only)');
-    expect(studio.college).toBeNull();
+    expect(studio.college).toBe('');
   });
 });
