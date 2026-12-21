@@ -1,32 +1,26 @@
 # api.umd.io Worker
 
-The v0 and v1 API as a Cloudflare Worker backed by a Turso (libSQL) database, replacing the Sinatra app in the rest of this repo. The routes, query parameters and response shapes are the same as before. Where the Ruby app had bugs, the Worker fixes them; `parity/differences.ts` at the repo root lists each of those changes.
+The v0 and v1 API as a Cloudflare Worker backed by a Turso (libSQL) database. Until December 2026 it was a Ruby (Sinatra) app with Postgres, and this version keeps that app's routes, query parameters and response shapes. That's why some of the code reproduces Ruby behavior. The Ruby code is in the git history, before the commit that removed `app/`.
 
 ## Layout
 
-- `src/index.ts` registers the routes in the order the Sinatra app did, since the first route that matches wins.
+- `src/index.ts` registers the routes in a fixed order, since the first route that matches wins.
 - `src/app.ts` handles routing, before filters and response headers.
 - `src/courses.ts`, `src/professors.ts`, `src/bus.ts` and `src/misc.ts` (map, majors, root) hold the route handlers.
 - `src/sql.ts` turns filter, comparison and sort parameters into SQL.
 - `src/db.ts` is the only code that talks to the database. Moving to another SQLite host means replacing it.
 - `schema.sql` holds the schema. Comments there explain each index.
-- `scripts/import-dump.ts` builds a SQLite file from a Postgres dump of the old droplet.
+- `scripts/import-dump.ts` builds a SQLite file from a Postgres dump of the old server.
 
 ## Running locally
 
-```sh
-npm install
-node scripts/import-dump.ts ~/path/to/umdio.dump umdio.db
-turso dev --db-file umdio.db --port 8080
-echo TURSO_DATABASE_URL=http://127.0.0.1:8080 > .dev.vars
-npx wrangler dev
-```
-
-The import needs `pg_restore`, reads the dump without changing it, and refuses to overwrite an existing file. It takes a few seconds.
+See the [contributing guide](../CONTRIBUTING.md#running-it-locally).
 
 ## Deploying
 
-Merging a change to master deploys it, through `.github/workflows/deploy.yml`. To set up the database and the Worker from scratch:
+Merging a change to master deploys it, through `.github/workflows/deploy.yml`.
+
+The scrapers can only load semesters Testudo still lists, so older ones exist only in the database and in the maintainers' backups. To set up the database and the Worker again from the final Postgres dump of the old server:
 
 ```sh
 node scripts/import-dump.ts ~/path/to/umdio.dump umdio.db --create umdio
@@ -35,7 +29,7 @@ turso db tokens create umdio --read-only | npx wrangler secret put TURSO_AUTH_TO
 npx wrangler deploy
 ```
 
-`--create` runs `turso db create umdio --from-file umdio.db`. To replace the data from a newer dump, create a database under a new name the same way, point the two secrets at it, then destroy the old one. The API keeps answering from the old database until the secrets change.
+The import needs `pg_restore`, reads the dump without changing it, and refuses to overwrite an existing file. `--create` runs `turso db create umdio --from-file umdio.db`. If a database already exists, create the new one under another name and point the two secrets at it. The API keeps answering from the old database until the secrets change.
 
 The scrapers write to the same database with their own token.
 

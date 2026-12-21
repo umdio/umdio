@@ -1,28 +1,10 @@
-Gemfile.lock
-bower_components
-tmp
-/bin
-
-# exclude database
-/data/postgres
-coverage
-log/
-
-#exclude config
-mime.types
-
-# temporary files
-*.sass-cache
-*.swp
 .DS_Store
-.vagrant
+*.swp
 *.log
-.yardoc
 
 # editor configurations
 .idea/
 .vscode/
-imports/
 
-# parity test recordings
+# API check recordings
 parity/snapshots/

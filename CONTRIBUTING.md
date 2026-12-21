@@ -1,160 +1,132 @@
 # Contributing to UMD.io
 
 Thank you for taking time to contribute! UMD.io is run and built by a community
-of volunteer developers, and its people like you who help make it possible.
+of volunteer developers, and it's people like you who help make it possible.
 
-## Table of Contents
+- Join our [Discord community](https://discord.gg/V4FF4jMJEc) for support and updates.
+- Look through the [issues](https://github.com/umdio/umdio/issues). The ones
+  labeled ["good first issue"](https://github.com/umdio/umdio/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  are good places to start.
+- Read the published [API docs](https://beta.umd.io).
 
-- [Contributing to UMD.io](#contributing-to-umdio)
-  - [Table of Contents](#table-of-contents)
-  - [Getting Started](#getting-started)
-  - [Setup](#setup)
-  - [Documentation](#documentation)
-    - [Development Tasks](#development-tasks)
-    - [Code Style](#code-style)
-    - [Tech Stack](#tech-stack)
-  - [Adding New Data](#adding-new-data)
-  - [Logging](#logging)
-  - [Testing](#testing)
+To submit a change, fork the repo and open a pull request to `master`.
 
-## Getting Started
+## How it works
 
-You should start by creating your own fork of UMD.io to work on locally. Then,
-check out some of these resources:
+| Part | Where | What it does |
+|---|---|---|
+| API | `worker/src` | Cloudflare Worker that answers api.umd.io, v0 and v1 |
+| Database | `worker/schema.sql` | Turso, which is hosted SQLite |
+| Scrapers | `worker/scrapers` | Node scripts that read Testudo and other sources and write to the database |
+| API docs | `openapi.yaml` | Published at [beta.umd.io](https://beta.umd.io), and served at `/v1/spec.yaml` |
+| API check | `parity` | Compares the API's responses before and after a change |
+| Automation | `.github/workflows` | Runs the scrapers, tests and deploys |
 
-- Join our [Discord Community](https://discord.gg/V4FF4jMJEc) for support and updates
-- Check our [issues backlog](https://github.com/umdio/umdio/issues) to see what
-  needs to be done. Issues wit the ["good first issue"](https://github.com/umdio/umdio/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-  tag are particularly good places to start.
-- Check out the [projects board](https://github.com/umdio/umdio/projects) and open [pull requests](https://github.com/umdio/umdio/pulls) to see what other contributors are currently working on
-- Familiarize yourself with the codebase by reading the below [documentation section](#documentation),
-  reading the published [API Docs](https://beta.umd.io), and reading through the
-  [source code](https://github.com/umdio/umdio/tree/master/app).
+Cloudflare, Turso and GitHub Actions all run on free plans.
 
-To submit your changes to this repository, submit a [pull requests](https://github.com/umdio/umdio/pulls)
-to the `master` branch. We'll give it a review, and once it looks good and no
-tests are failing, we will merge it into the main codebase.
+## Running it locally
 
-## Setup
-
-Additionally, while not strictly required, it is a good idea to have Ruby
-installed locally. Although Ruby is not required to run the application because
-of the use of Docker containers, you will need it to run [development tasks](#development-tasks). We _strongly_ recommend using [RVM](https://rvm.io/) over
-installing Ruby directly.
-
-If you choose to install Ruby, you can finish setting up your local environment
-by running
-```sh
-rvm use --install ruby-2.7.2 # Should be the same version used in Gemfile
-gem install bundler   # Project-level gem management. https://bundler.io/
-rvm docs generate     # Build docs for ruby stdlib and global gems
-bundle exec yard gems # Build docs for local gems
-```
-
-## Documentation
-
-For the public-facing API, we use [OpenAPI v3](https://swagger.io/docs/specification/about/)
-to document everything. You can view our spec
-[here](https://github.com/umdio/umdio/blob/master/openapi.yaml). The docs are
-served with [ReDoc](https://github.com/Redocly/redoc) and are automatically built
-on every tagged commit.
-
-If you're actively working on the documentation, use the `docker-compose-dev.yml`
-file to view your changes live in ReDoc, on `http://localhost:8080`.
+You need [Node](https://nodejs.org) 24, `sqlite3`, and the
+[Turso CLI](https://docs.turso.tech/cli/installation) with `sqld`, its local
+server. With Homebrew:
 
 ```sh
-rake dev:up
-# If rake throws a LoadError (e.g. "LoadError: cannot load such file -- rspec/core/rake_task"),
-# try running the task below instead. You may need to run `bundle install` beforehand.
-sudo -E rake dev:up
+brew install node tursodatabase/tap/turso libsql/sqld/sqld
 ```
 
-### Development Tasks
-We use [Rake](https://github.com/ruby/rake) for running tasks. A comprehensive list of tasks can be found by running `bundle exec rake -T`.
-
-Some of the more important, highly used tasks are
+You don't need any accounts or keys. Create a database and fill it with the
+scrapers:
 
 ```sh
-rake dev:up   # Launch the development environment with docker-compose
-rake dev:down # Stops the development environment and removes its containers, networks, etc.
-rake scrape   # Run all scrapers
-rake validate # Type check and lint the codebase with solargraph and rubocop
-rake rubocop:auto_correct # Run rubocop and apply all safe fixes
+cd worker
+npm install
+sqlite3 local.db < schema.sql
+
+cd scrapers
+npm install
+export TURSO_DATABASE_URL=file:../local.db
+npx tsx src/cli.ts map
+npx tsx src/cli.ts bus
+npx tsx src/cli.ts majors
+npx tsx src/cli.ts courses     # the current and next semesters
 ```
 
-You can easily run rake tasks within the development environment with the `umdio.sh`
-script. All this script does is forward its arguments to `rake` running on the `umdio`
-container, making this script effectively a drop-in replacement for running `rake`.
+Then, from `worker/`, serve the database in one terminal:
 
-### Code Style
-
-Within the codebase, comments and [good practices](https://rubystyle.guide/) are
-encouraged. We use [Rubocop](https://rubocop.org/) to enforce code style.
-
-All [rake](https://ruby.github.io/rake/) tasks should have descriptions.
-### Tech Stack
-
-umd.io runs on Ruby, with various libraries such as [Rack](https://github.com/rack/rack),
-[Sinatra](http://sinatrarb.com/), [Puma](https://puma.io/), and
-[Sequel](https://github.com/jeremyevans/sequel). We use
-[PostgreSQL](https://www.postgresql.org/) as the database. Everything runs in
-[Docker](https://www.docker.com/).
-
-## Adding New Data
-
-If you're interested in adding a new endpoint, here's a rough guide on how to do it. Our data for `majors` is a great, simple example.
-
-1. Create a model in `/app/models`. We use [Sequel](https://github.com/jeremyevans/sequel) on top of Postgres. It should include a `to_v1` method that translates whatever is in your table into the object you want to return.
-2. Create a scraper in `/app/scrapers`. This is to populate the table for the model you just created.
-   - If you're scraping a live webpage, `courses_scraper.rb` might be a good resource. We use nokogiri to parse HTML.
-   - If you're parsing a JSON file, consider adding it to [umdio-data](https://github.com/umdio/umdio-data), and creating an importer, such as `map_scraper.rb`. (NOTE: umdio-data is now included as a submodule; so this scraper should be updated)
-3. Create a controller in `/app/controllers`. Add endpoints as you see fit.
-4. Register the controller in `server.rb`.
-5. Write documentation in `openapi.yaml`.
-6. Add a test suite in the `tests/` folder.
-
-## Logging
-
-We use Ruby's built-in logger to output messages to standard output. Learn more
-about [Ruby's logging module](https://ruby-doc.org/stdlib-2.1.0/libdoc/logger/rdoc/Logger.html)
-
-Here's an example of output from the courses scraper:
-
-```
-[2018-10-18 01:35:01] INFO  (courses_scraper): Searching for courses in term 201801
-[2018-10-18 01:35:02] INFO  (courses_scraper): 178 department/semesters so far
-[2018-10-18 01:35:02] INFO  (courses_scraper): Searching for courses in term 201805
-[2018-10-18 01:35:03] INFO  (courses_scraper): 301 department/semesters so far
-```
-
-The formatting for outputted messages is as follows:`[DATE TIME] LOG_LEVEL (PROGRAM_NAME): {MESSAGE}`
-
-An example of a log call in ruby:
-```ruby
-logger.info(prog_name) {"MESSAGE"}
-```
-
-You should use Ruby's built-in log-levels where appropriate, when displaying
-errors you should use logger.error, when displaying information you should use
-`logger.info`, and so on.
-
-Our logger implementation is located at the `scraper_common.rb` file located at
-`$app/scrapers/scraper_common.rb`
-
-## Testing
-
-We use [RSpec](https://rspec.info/) to test. You can find the tests in the
-`tests` directory. Please make sure any new features you add have test cases to go along with them. Pull requests that do not include test cases may not be
-accepted.
-
-To run the tests, run the following:
 ```sh
-# Make sure the development environment is up
-rake dev:up
-# Populate the database with test data
-./umdio.sh test_scrape
-# Run all tests
-./umdio.sh test
-# Only run v1 test cases
-./umdio.sh testv1
+turso dev --db-file local.db --port 8080
 ```
+
+and the API in another:
+
+```sh
+echo TURSO_DATABASE_URL=http://127.0.0.1:8080 > .dev.vars
+npx wrangler dev
+```
+
+Try http://localhost:8787/v1/courses/CMSC131. The Worker reloads when you save a
+file.
+
+## Making changes
+
+People's apps depend on this API, so existing responses keep the same keys and
+value types. Adding a field or an endpoint is fine.
+
+**API:** record the responses before your change, then compare them after it.
+[`parity/README.md`](parity/README.md) has the commands. Run `npm run typecheck`
+in `worker/`.
+
+**Scrapers:** run `npm test` and `npm run typecheck` in `worker/scrapers/`. The
+tests parse saved copies of Testudo pages, in `test/fixtures`.
+
+**Docs:** edit `openapi.yaml`. The page at beta.umd.io is rebuilt from it after
+a merge.
+
+### Adding new data
+
+Majors are the simplest example to copy.
+
+1. Add a table to `worker/schema.sql`.
+2. Write a scraper like `worker/scrapers/src/majors.ts`, and add it to `cli.ts`
+   and `.github/workflows/scrape.yml`.
+3. Add the routes in `worker/src`. The majors routes are in `misc.ts`.
+4. Document them in `openapi.yaml`.
+5. Add requests for them to `parity/cases.ts`.
+
+A new table also has to be created in the production database before the merge,
+by someone with access to it: `turso db shell umdio`.
+
+## When a scraper breaks
+
+Scrapers break when the site they read changes. Failed runs show up in the
+[scrape workflow](https://github.com/umdio/umdio/actions/workflows/scrape.yml).
+The API keeps serving the data it already has, so nothing is lost while you fix
+it.
+
+1. Read the log of the failed run. If a page didn't load, run the workflow again
+   with "Run workflow".
+2. Run the same scraper locally to reproduce it.
+3. If the page's HTML changed, save the new page in `test/fixtures`, add a test
+   for it, and fix the parser. Courses are in `src/courses/parse.ts`.
+4. After the merge, run the workflow by hand and check the API.
+
+GitHub often starts scheduled workflows hours late. It also turns them off after
+60 days without activity in the repository. If the last run is days old, look
+for an "Enable workflow" button on the workflow's page.
+
+## Running the service
+
+Merging to `master` deploys the API. To undo a bad deploy, revert the change, or
+run `npx wrangler rollback` in `worker/`.
+
+Maintainers need access to:
+
+- **Cloudflare**, for the Worker, the umd.io DNS records, and the `umdio-archive`
+  R2 bucket, which keeps copies of the scraped course data
+- **Turso**, for the `umdio` database
+- **This repository's settings**, for the secrets the workflows use
+
+The Worker's logs are in the Cloudflare dashboard, or run `npx wrangler tail` in
+`worker/`. [`worker/README.md`](worker/README.md) and
+[`worker/scrapers/README.md`](worker/scrapers/README.md) have more detail on each
+part.

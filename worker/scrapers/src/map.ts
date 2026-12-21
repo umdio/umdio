@@ -1,4 +1,4 @@
-// Map buildings, ported from app/scrapers/map_scraper.rb. The source is a
+// Map buildings. The source is a
 // hand-maintained JSON file in the umdio-data repo.
 //
 // The Ruby scraper emptied the table and reloaded it from the file. The live
