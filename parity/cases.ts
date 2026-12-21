@@ -1,18 +1,9 @@
-// Parity cases: each one is requested from the droplet and from the Worker,
-// and the responses are compared.
+// The requests that run.ts sends. `status` is what the API returns with the
+// production data.
 //
-// `status` is what the droplet returns. `record` reports a case whose droplet
-// status differs, so a case that no longer reaches the code it was written
-// for gets noticed.
-//
-// Most cases use semester 202308, because the nightly scrape only rewrites
-// the current and next semesters. The cases copied from the access logs use
-// the semesters those clients send (202608, 202612, 202701), so they match
-// only when the droplet recording and the Worker's data come from the same
-// night.
-//
-// Where the Worker fixes a droplet bug on purpose, the values that change are
-// listed in differences.ts.
+// Most cases use semester 202308, because the nightly scrape only rewrites the
+// current and next semesters. The cases copied from the December 2026 access
+// logs use the semesters those clients sent (202608, 202612, 202701).
 
 export interface Case {
   name: string;
@@ -20,22 +11,15 @@ export interface Case {
   status: number;
   method?: 'GET' | 'HEAD' | 'OPTIONS' | 'POST';
   headers?: Record<string, string>;
-  // 'shape' only checks that both bodies are JSON objects with the same
-  // top-level keys. Used for routes that proxy the live Umo feed.
-  compare?: 'exact' | 'shape';
-  // The droplet returns 502 for this request, because the app loads a whole
-  // table into Ruby to answer it. It is recorded from the local copy of the
-  // droplet, and run.ts never sends it to api.umd.io.
-  localOnly?: boolean;
 }
 
-const STABLE = '202308';
+export const STABLE = '202308';
 
 export const CASES: Case[] = [
   // Root and index routes
   { name: 'root', path: '/', status: 200 },
   { name: 'root-head', path: '/', status: 200, method: 'HEAD' },
-  { name: 'root-options', path: '/v1/courses', status: 404, method: 'OPTIONS' },
+  { name: 'root-options', path: '/v1/courses', status: 204, method: 'OPTIONS' },
   { name: 'root-post', path: '/v1/courses', status: 404, method: 'POST' },
   { name: 'root-cors-origin', path: '/v1/courses/semesters', status: 200, headers: { Origin: 'https://example.com' } },
   { name: 'v0-index', path: '/v0', status: 200 },
@@ -73,7 +57,7 @@ export const CASES: Case[] = [
   { name: 'v1-course-semester-short', path: '/v1/courses/CMSC131?semester=2023', status: 400 },
   { name: 'v1-course-semester-letters', path: '/v1/courses/CMSC131?semester=fall23', status: 400 },
   { name: 'v1-course-semester-empty', path: '/v1/courses/CMSC131?semester=', status: 400 },
-  { name: 'v1-course-semester-pipe', path: `/v1/courses/CMSC131?semester=${STABLE}%7Ceq`, status: 500 },
+  { name: 'v1-course-semester-pipe', path: `/v1/courses/CMSC131?semester=${STABLE}%7Ceq`, status: 400 },
 
   // /v1/courses/{id}/sections/{n}: second most requested
   { name: 'v1-course-section-real', path: '/v1/courses/CMSC216/sections/0204?semester=202608', status: 200 },
@@ -116,14 +100,14 @@ export const CASES: Case[] = [
   { name: 'v1-sections-seats-leq', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&seats=30%7Cleq`, status: 200 },
   { name: 'v1-sections-seats-neq', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&seats=30%7Cneq&per_page=5`, status: 200 },
   { name: 'v1-sections-full-last-page', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC141&per_page=6`, status: 200 },
-  { name: 'v1-courses-filter-empty-op', path: `/v1/courses?credits=3%7C&dept_id=CMSC&semester=${STABLE}`, status: 500 },
+  { name: 'v1-courses-filter-empty-op', path: `/v1/courses?credits=3%7C&dept_id=CMSC&semester=${STABLE}`, status: 400 },
   { name: 'v1-sections-meeting-filter-ignored', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&days=MWF`, status: 200 },
   { name: 'v1-sections-meeting-dot-filter-ignored', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&meetings.building=IRB`, status: 200 },
   { name: 'v1-sections-unknown-param', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&foo=bar`, status: 200 },
   { name: 'v1-sections-sort-desc', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&sort=-section_id`, status: 200 },
   { name: 'v1-sections-sort-multi', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&sort=open_seats,-number`, status: 200 },
-  { name: 'v1-sections-sort-bad-column', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&sort=bogus`, status: 500 },
-  { name: 'v1-sections-sort-empty', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&sort=`, status: 500 },
+  { name: 'v1-sections-sort-bad-column', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&sort=bogus`, status: 400 },
+  { name: 'v1-sections-sort-empty', path: `/v1/courses/sections?semester=${STABLE}&course_id=MATH140&sort=`, status: 400 },
   { name: 'v1-sections-repeated-param', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&course_id=CMSC132`, status: 200 },
   { name: 'v1-sections-expand-ignored', path: `/v1/courses/sections?semester=${STABLE}&course_id=CMSC131&expand=sections`, status: 200 },
 
@@ -179,9 +163,8 @@ export const CASES: Case[] = [
   { name: 'v1-courses-sort-desc', path: `/v1/courses?dept_id=CMSC&semester=${STABLE}&per_page=10&sort=-course_id`, status: 200 },
   { name: 'v1-courses-sort-multi', path: `/v1/courses?dept_id=CMSC&semester=${STABLE}&per_page=10&sort=credits,-name`, status: 200 },
   { name: 'v1-courses-sort-empty', path: `/v1/courses?dept_id=CMSC&semester=${STABLE}&per_page=10&sort=`, status: 200 },
-  { name: 'v1-courses-sort-bad-column', path: `/v1/courses?dept_id=CMSC&semester=${STABLE}&sort=bogus`, status: 500 },
-  // Sinatra's error page is text/plain when the User-Agent mentions curl, HTML otherwise.
-  { name: 'v1-courses-sort-bad-column-curl', path: `/v1/courses?dept_id=CMSC&semester=${STABLE}&sort=bogus`, status: 500, headers: { 'User-Agent': 'curl/8.7.1' } },
+  { name: 'v1-courses-sort-bad-column', path: `/v1/courses?dept_id=CMSC&semester=${STABLE}&sort=bogus`, status: 400 },
+  { name: 'v1-courses-sort-bad-column-curl', path: `/v1/courses?dept_id=CMSC&semester=${STABLE}&sort=bogus`, status: 400, headers: { 'User-Agent': 'curl/8.7.1' } },
   { name: 'v1-courses-course-id-not-a-filter', path: `/v1/courses?course_id=CMSC131&semester=${STABLE}&per_page=3`, status: 200 },
 
   // /v1/courses listing routes
@@ -205,7 +188,7 @@ export const CASES: Case[] = [
   { name: 'v0-courses-credits-geq-key', path: `/v0/courses?dept_id=CMSC&semester=${STABLE}&credits>=4`, status: 200 },
   { name: 'v0-courses-credits-neq-key', path: `/v0/courses?dept_id=CMSC&semester=${STABLE}&credits!=3`, status: 200 },
   { name: 'v0-courses-malformed', path: `/v0/courses?dept_id=CMSC&semester=${STABLE}&credits`, status: 400 },
-  { name: 'v0-courses-semester-pipe', path: `/v0/courses?dept_id=CMSC&semester=${STABLE}%7Ceq`, status: 500 },
+  { name: 'v0-courses-semester-pipe', path: `/v0/courses?dept_id=CMSC&semester=${STABLE}%7Ceq`, status: 400 },
   { name: 'v0-courses-sort', path: `/v0/courses?dept_id=CMSC&semester=${STABLE}&sort=-course_id&per_page=5`, status: 200 },
   { name: 'v0-course', path: `/v0/courses/CMSC131?semester=${STABLE}`, status: 200 },
   { name: 'v0-course-default-semester', path: '/v0/courses/CMSC131', status: 200 },
@@ -213,7 +196,7 @@ export const CASES: Case[] = [
   { name: 'v0-course-expand', path: `/v0/courses/CMSC131?semester=${STABLE}&expand=sections`, status: 200 },
   { name: 'v0-course-not-found', path: `/v0/courses/CMSC999?semester=${STABLE}`, status: 404 },
   { name: 'v0-course-bad-id', path: `/v0/courses/CMSC1?semester=${STABLE}`, status: 400 },
-  { name: 'v0-course-most-recent', path: '/v0/courses/CMSC131?semester=most_recent', status: 500 },
+  { name: 'v0-course-most-recent', path: '/v0/courses/CMSC131?semester=most_recent', status: 400 },
   { name: 'v0-course-section', path: `/v0/courses/CMSC131/sections/0101?semester=${STABLE}`, status: 200 },
   { name: 'v0-course-section-multi', path: `/v0/courses/CMSC131/sections/0101,0102?semester=${STABLE}`, status: 200 },
   { name: 'v0-course-section-not-found', path: `/v0/courses/CMSC131/sections/9999?semester=${STABLE}`, status: 404 },
@@ -231,14 +214,14 @@ export const CASES: Case[] = [
   { name: 'v0-section-id-not-found', path: `/v0/courses/sections/CMSC131-9999?semester=${STABLE}`, status: 200 },
   { name: 'v0-section-id-bad', path: `/v0/courses/sections/CMSC131?semester=${STABLE}`, status: 400 },
   { name: 'v0-sections-malformed', path: '/v0/courses/sections?start_time&gt', status: 400 },
-  { name: 'v0-sections-by-course', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}`, status: 200, localOnly: true },
-  { name: 'v0-sections-by-course-paged', path: `/v0/courses/sections?course_id=MATH140&semester=${STABLE}&per_page=5&page=2`, status: 200, localOnly: true },
-  { name: 'v0-sections-by-section-id', path: `/v0/courses/sections?section_id=CMSC131-0101&semester=${STABLE}`, status: 200, localOnly: true },
-  { name: 'v0-sections-seats-key', path: `/v0/courses/sections?course_id=MATH140&semester=${STABLE}&seats>=28`, status: 200, localOnly: true },
-  { name: 'v0-sections-meeting-filter', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}&days=MWF`, status: 200, localOnly: true },
-  { name: 'v0-sections-meeting-dot-filter', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}&meetings.building=IRB`, status: 200, localOnly: true },
-  { name: 'v0-sections-none', path: `/v0/courses/sections?course_id=CMSC999&semester=${STABLE}`, status: 200, localOnly: true },
-  { name: 'v0-sections-default-semester', path: '/v0/courses/sections?course_id=CMSC131', status: 200, localOnly: true },
+  { name: 'v0-sections-by-course', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}`, status: 200 },
+  { name: 'v0-sections-by-course-paged', path: `/v0/courses/sections?course_id=MATH140&semester=${STABLE}&per_page=5&page=2`, status: 200 },
+  { name: 'v0-sections-by-section-id', path: `/v0/courses/sections?section_id=CMSC131-0101&semester=${STABLE}`, status: 200 },
+  { name: 'v0-sections-seats-key', path: `/v0/courses/sections?course_id=MATH140&semester=${STABLE}&seats>=28`, status: 200 },
+  { name: 'v0-sections-meeting-filter', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}&days=MWF`, status: 200 },
+  { name: 'v0-sections-meeting-dot-filter', path: `/v0/courses/sections?course_id=CMSC131&semester=${STABLE}&meetings.building=IRB`, status: 200 },
+  { name: 'v0-sections-none', path: `/v0/courses/sections?course_id=CMSC999&semester=${STABLE}`, status: 200 },
+  { name: 'v0-sections-default-semester', path: '/v0/courses/sections?course_id=CMSC131', status: 200 },
   { name: 'v0-semesters', path: '/v0/courses/semesters', status: 200 },
   { name: 'v0-departments', path: '/v0/courses/departments', status: 200 },
   { name: 'v0-list', path: `/v0/courses/list?semester=${STABLE}`, status: 200 },
@@ -255,8 +238,8 @@ export const CASES: Case[] = [
   { name: 'v1-professors-by-course-name', path: '/v1/professors?course_id=CMSC131&name=Nelson%20Padua-Perez', status: 200 },
   { name: 'v1-professors-by-semester-paged', path: '/v1/professors?semester=202608&per_page=100&page=1', status: 200 },
   { name: 'v1-professors-no-params', path: '/v1/professors', status: 200 },
-  { name: 'v1-professors-by-name', path: '/v1/professors?name=Nelson%20Padua-Perez', status: 200, localOnly: true },
-  { name: 'v1-professors-by-name-none', path: '/v1/professors?name=Nobody%20Here', status: 404, localOnly: true },
+  { name: 'v1-professors-by-name', path: '/v1/professors?name=Nelson%20Padua-Perez', status: 200 },
+  { name: 'v1-professors-by-name-none', path: '/v1/professors?name=Nobody%20Here', status: 404 },
   { name: 'v1-professors-paged', path: '/v1/professors?per_page=100&page=2', status: 200 },
   { name: 'v1-professors-per-page-1', path: '/v1/professors?per_page=1', status: 200 },
   { name: 'v1-professors-sort-desc', path: '/v1/professors?course_id=CMSC131&sort=-name', status: 200 },
@@ -264,7 +247,7 @@ export const CASES: Case[] = [
   { name: 'v0-professors-by-name-none', path: '/v0/professors?name=Jason%20Filippou', status: 404 },
   { name: 'v0-professors-by-course', path: `/v0/professors?courses=CMSC131&semester=${STABLE}`, status: 200 },
   { name: 'v0-professors-semester', path: '/v0/professors?semester=201801', status: 200 },
-  { name: 'v0-professors-departments', path: `/v0/professors?departments=ENGL&semester=${STABLE}`, status: 500 },
+  { name: 'v0-professors-departments', path: `/v0/professors?departments=ENGL&semester=${STABLE}`, status: 200 },
   { name: 'v0-professors-semester-no-data', path: '/v0/professors?semester=202705', status: 400 },
 
   // Map
@@ -292,32 +275,33 @@ export const CASES: Case[] = [
   { name: 'v1-bus', path: '/v1/bus', status: 200 },
   { name: 'v1-bus-routes', path: '/v1/bus/routes', status: 200 },
   { name: 'v1-bus-route', path: '/v1/bus/routes/104', status: 200 },
-  { name: 'v1-bus-route-multi', path: '/v1/bus/routes/104,109', status: 200 },
+  { name: 'v1-bus-route-multi', path: '/v1/bus/routes/104,105', status: 200 },
   { name: 'v1-bus-route-bad', path: '/v1/bus/routes/999', status: 400 },
   { name: 'v1-bus-route-schedules', path: '/v1/bus/routes/118/schedules', status: 200 },
   { name: 'v1-bus-route-schedules-bad', path: '/v1/bus/routes/999/schedules', status: 400 },
   { name: 'v1-bus-stops', path: '/v1/bus/stops', status: 200 },
-  { name: 'v1-bus-stop', path: '/v1/bus/stops/stamsu_d', status: 200 },
+  { name: 'v1-bus-stop', path: '/v1/bus/stops/1001', status: 200 },
   { name: 'v1-bus-stop-bad', path: '/v1/bus/stops/nope', status: 400 },
   { name: 'v0-bus', path: '/v0/bus', status: 200 },
   { name: 'v0-bus-routes', path: '/v0/bus/routes', status: 200 },
-  { name: 'v0-bus-route', path: '/v0/bus/routes/109', status: 200 },
-  { name: 'v0-bus-route-multi', path: '/v0/bus/routes/109,115', status: 200 },
+  { name: 'v0-bus-route', path: '/v0/bus/routes/105', status: 200 },
+  { name: 'v0-bus-route-multi', path: '/v0/bus/routes/105,115', status: 200 },
   { name: 'v0-bus-route-bad', path: '/v0/bus/routes/999', status: 400 },
   { name: 'v0-bus-route-schedules', path: '/v0/bus/routes/118/schedules', status: 200 },
   { name: 'v0-bus-stops', path: '/v0/bus/stops', status: 200 },
-  { name: 'v0-bus-stop', path: '/v0/bus/stops/stamsu_d', status: 200 },
+  { name: 'v0-bus-stop', path: '/v0/bus/stops/1001', status: 200 },
   { name: 'v0-bus-stop-bad', path: '/v0/bus/stops/nope', status: 400 },
 
-  // Bus: live Umo feed
-  { name: 'v1-bus-arrivals', path: '/v1/bus/routes/104/arrivals/regdrgar_d', status: 200, compare: 'shape' },
+  // Bus: arrivals and locations. Umo has no Shuttle-UM data anymore, so these
+  // return its error message with a 200.
+  { name: 'v1-bus-arrivals', path: '/v1/bus/routes/104/arrivals/1001', status: 200 },
   { name: 'v1-bus-arrivals-bad-stop', path: '/v1/bus/routes/104/arrivals/nope', status: 400 },
-  { name: 'v1-bus-arrivals-bad-route', path: '/v1/bus/routes/999/arrivals/regdrgar_d', status: 400 },
-  { name: 'v1-bus-route-locations', path: '/v1/bus/routes/104/locations', status: 200, compare: 'shape' },
+  { name: 'v1-bus-arrivals-bad-route', path: '/v1/bus/routes/999/arrivals/1001', status: 400 },
+  { name: 'v1-bus-route-locations', path: '/v1/bus/routes/104/locations', status: 200 },
   { name: 'v1-bus-route-locations-bad', path: '/v1/bus/routes/999/locations', status: 400 },
-  { name: 'v1-bus-locations', path: '/v1/bus/locations', status: 200, compare: 'shape' },
-  { name: 'v0-bus-arrivals', path: '/v0/bus/routes/104/arrivals/regdrgar_d', status: 200, compare: 'shape' },
-  { name: 'v0-bus-arrivals-bad-stop', path: '/v0/bus/routes/701/arrivals/greefaye', status: 400 },
-  { name: 'v0-bus-route-locations', path: '/v0/bus/routes/104/locations', status: 200, compare: 'shape' },
-  { name: 'v0-bus-locations', path: '/v0/bus/locations', status: 200, compare: 'shape' },
+  { name: 'v1-bus-locations', path: '/v1/bus/locations', status: 200 },
+  { name: 'v0-bus-arrivals', path: '/v0/bus/routes/104/arrivals/1001', status: 200 },
+  { name: 'v0-bus-arrivals-bad-stop', path: '/v0/bus/routes/104/arrivals/greefaye', status: 400 },
+  { name: 'v0-bus-route-locations', path: '/v0/bus/routes/104/locations', status: 200 },
+  { name: 'v0-bus-locations', path: '/v0/bus/locations', status: 200 },
 ];

@@ -1,4 +1,4 @@
-// api.umd.io: the Sinatra app's v0 and v1 routes on Workers and D1.
+// api.umd.io: the Sinatra app's v0 and v1 routes on Workers and Turso.
 //
 // The routes and filters are registered in the order server.rb registered the
 // Ruby modules, because Sinatra uses the first route that matches.
