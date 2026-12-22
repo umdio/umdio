@@ -110,9 +110,9 @@ it.
    for it, and fix the parser. Courses are in `src/courses/parse.ts`.
 4. After the merge, run the workflow by hand and check the API.
 
-GitHub often starts scheduled workflows hours late. It also turns them off after
-60 days without activity in the repository. If the last run is days old, look
-for an "Enable workflow" button on the workflow's page.
+The Worker starts the scrapes on its cron triggers, through the GitHub API, as
+the umdio-scraper GitHub App. If no run has started for a night, look for errors
+from the cron in the Worker's logs.
 
 ## Running the service
 
@@ -125,6 +125,12 @@ Maintainers need access to:
   R2 bucket, which keeps copies of the scraped course data
 - **Turso**, for the `umdio` database
 - **This repository's settings**, for the secrets the workflows use
+- **The umdio-scraper GitHub App**, in the umdio organization's settings. Its ID
+  and private key are the repository secrets `UMDIO_SCRAPER_APP_ID` and
+  `UMDIO_SCRAPER_APP_PRIVATE_KEY`, which the deploy copies to the Worker. To
+  replace the key, generate a new one in the app's settings, convert it with
+  `openssl pkcs8 -topk8 -nocrypt -in key.pem`, set the secret, and run the
+  deploy workflow.
 
 The Worker's logs are in the Cloudflare dashboard, or run `npx wrangler tail` in
 `worker/`. [`worker/README.md`](worker/README.md) and

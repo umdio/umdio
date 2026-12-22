@@ -4,8 +4,10 @@ name: deploy
 # change reaches master. Can also be run by hand.
 #
 # Deploying needs the secrets CLOUDFLARE_DEPLOY_TOKEN (Workers Scripts edit)
-# and CLOUDFLARE_ACCOUNT_ID. The Worker's own secrets are set with
-# `wrangler secret put` and stay as they are across deploys.
+# and CLOUDFLARE_ACCOUNT_ID. The Worker's Turso secrets are set with
+# `wrangler secret put` and stay as they are across deploys. The GitHub App
+# secrets GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY, which the Worker uses to
+# start the scrapes, are copied to the Worker on each deploy.
 
 on:
   pull_request:
@@ -44,7 +46,15 @@ jobs:
       - run: npm run typecheck
       - name: Deploy
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-        run: npx wrangler deploy
+        run: |
+          if [ -n "$GITHUB_APP_ID" ]; then
+            jq -n '{GITHUB_APP_ID: env.GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY: env.GITHUB_APP_PRIVATE_KEY}' > "$RUNNER_TEMP/secrets.json"
+            npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json"
+          else
+            npx wrangler deploy
+          fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_APP_ID: ${{ secrets.UMDIO_SCRAPER_APP_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.UMDIO_SCRAPER_APP_PRIVATE_KEY }}

@@ -1,7 +1,9 @@
 name: scrape
 
-# Nightly courses scrape, weekly bus and majors scrapes, and any scraper by
-# hand.
+# Runs one scraper. The Worker's cron triggers start it through the API:
+# courses nightly, bus and majors on Mondays (worker/src/scrape.ts). It isn't on
+# GitHub's own schedule, which starts hours late and turns itself off after 60
+# days without activity in the repository. It can also be run by hand.
 #
 # Writes to the Turso database in the repository secrets TURSO_DATABASE_URL
 # and TURSO_AUTH_TOKEN; until they're set, the job does nothing. Setting the
@@ -15,11 +17,6 @@ name: scrape
 # objects after 30 days; the monthly ones are kept.
 
 on:
-  # Not on the hour: GitHub can delay or drop jobs scheduled then.
-  schedule:
-    - cron: '17 1 * * *'
-    # Bus schedules hold the coming week's service.
-    - cron: '17 2 * * 1'
   workflow_dispatch:
     inputs:
       scraper:
@@ -45,7 +42,7 @@ jobs:
     env:
       TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
       TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-      SCRAPER: ${{ github.event.schedule == '17 2 * * 1' && 'bus majors' || github.event_name == 'schedule' && 'courses' || inputs.scraper }}
+      SCRAPER: ${{ inputs.scraper }}
     steps:
       - name: Check the database is configured
         id: configured
@@ -103,4 +100,4 @@ jobs:
 
       - name: Scrape ${{ env.SCRAPER }}
         if: steps.configured.outputs.yes && env.SCRAPER != 'courses'
-        run: for s in $SCRAPER; do npx tsx src/cli.ts "$s"; done
+        run: npx tsx src/cli.ts "$SCRAPER"

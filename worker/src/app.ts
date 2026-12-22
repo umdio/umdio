@@ -3,10 +3,11 @@
 // app registered them.
 
 import { Db, DbEnv, turso } from './db.ts';
+import type { ScrapeEnv } from './scrape.ts';
 import { Params, parseQuery } from './ruby.ts';
 import { JsonValue, toJson } from './json.ts';
 
-export type Env = DbEnv;
+export type Env = DbEnv & ScrapeEnv;
 
 // Sinatra's halt: stops the request with this status and body.
 export class Halt {

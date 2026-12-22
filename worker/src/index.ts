@@ -8,6 +8,7 @@ import { registerBus } from './bus.ts';
 import { registerCourses } from './courses.ts';
 import { registerMajors, registerMap, registerRoot } from './misc.ts';
 import { registerProfessors } from './professors.ts';
+import { startScrapes } from './scrape.ts';
 
 const app = new App();
 registerProfessors(app);
@@ -20,5 +21,8 @@ registerRoot(app);
 export default {
   fetch(req: Request, env: Env): Promise<Response> {
     return app.fetch(req, env);
+  },
+  scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
+    ctx.waitUntil(startScrapes(controller.cron, env));
   },
 } satisfies ExportedHandler<Env>;

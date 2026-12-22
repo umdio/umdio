@@ -3,7 +3,14 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
 # TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are secrets (`wrangler secret put`).
-# For `wrangler dev`, set them in .dev.vars.
+# For `wrangler dev`, set them in .dev.vars. GITHUB_APP_ID and
+# GITHUB_APP_PRIVATE_KEY, for starting the scrapes, are set by the deploy
+# workflow (see src/scrape.ts).
+
+# Start the scrape workflow: courses nightly, bus and majors on Mondays. Times
+# are UTC, and src/scrape.ts maps each one to its scrapers.
+[triggers]
+crons = ["17 1 * * *", "17 2 * * 1"]
 
 [observability]
 enabled = true
