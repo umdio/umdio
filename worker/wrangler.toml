@@ -8,9 +8,10 @@ compatibility_date = "2026-12-01"
 # workflow (see src/scrape.ts).
 
 # Start the scrape workflow: courses nightly, bus and majors on Mondays. Times
-# are UTC, and src/scrape.ts maps each one to its scrapers.
+# are UTC, and src/scrape.ts maps each one to its scrapers. Weekdays are named
+# because Cloudflare counts 1 as Sunday.
 [triggers]
-crons = ["17 1 * * *", "17 2 * * 1"]
+crons = ["17 1 * * *", "17 2 * * MON"]
 
 [observability]
 enabled = true

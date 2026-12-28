@@ -19,7 +19,7 @@ export interface ScrapeEnv {
 // Which scrapers each cron in wrangler.toml starts.
 const SCRAPERS: Record<string, string[]> = {
   '17 1 * * *': ['courses'],
-  '17 2 * * 1': ['bus', 'majors'],
+  '17 2 * * MON': ['bus', 'majors'],
 };
 
 export async function startScrapes(cron: string, env: ScrapeEnv): Promise<void> {
