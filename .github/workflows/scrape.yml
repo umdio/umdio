@@ -1,7 +1,7 @@
 name: scrape
 
 # Runs one scraper. The Worker's cron triggers start it through the API:
-# courses nightly, bus and majors on Mondays (worker/src/scrape.ts). It isn't on
+# courses and bus nightly, majors on Mondays (worker/src/scrape.ts). It isn't on
 # GitHub's own schedule, which starts hours late and turns itself off after 60
 # days without activity in the repository. It can also be run by hand.
 #

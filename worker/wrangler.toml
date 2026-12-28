@@ -7,7 +7,7 @@ compatibility_date = "2026-12-01"
 # GITHUB_APP_PRIVATE_KEY, for starting the scrapes, are set by the deploy
 # workflow (see src/scrape.ts).
 
-# Start the scrape workflow: courses nightly, bus and majors on Mondays. Times
+# Start the scrape workflow: courses and bus nightly, majors on Mondays. Times
 # are UTC, and src/scrape.ts maps each one to its scrapers. Weekdays are named
 # because Cloudflare counts 1 as Sunday.
 [triggers]

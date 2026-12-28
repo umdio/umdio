@@ -3,7 +3,7 @@
 Scrape Testudo's schedule of classes, the umdio-data building list, the
 Shuttle-UM GTFS feed and the admissions site's majors into the Worker's
 database. They run in `.github/workflows/scrape.yml`, which the Worker's cron
-triggers start: courses nightly at 01:17 UTC, bus and majors on Mondays at 02:17
+triggers start: courses and bus nightly at 01:17 UTC, majors on Mondays at 02:17
 UTC. Any scraper can also be run by hand from the Actions tab.
 
 ```sh
@@ -41,7 +41,7 @@ Umo, which the Ruby scrapers read, stopped carrying Shuttle-UM in 2022. The
 routes, stops and schedules now come from the shuttle's GTFS feed listed in
 Transitland (`GTFS_URL` in `src/bus.ts`). Route ids are the same as before;
 stop ids are the feed's numbers. Schedules hold the services running in the
-coming seven days, which is why the scrape runs weekly. There's no public
+coming seven days. There's no public
 source for live arrivals and bus locations, so those endpoints aren't fed by
 this.
 
